@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    // node16 emits CommonJS because package.json has no "type": "module".
+    // TypeScript 7 removed the legacy "node"/"node10" resolution mode.
+    "module": "node16",
+    "moduleResolution": "node16",
+
+    // "DOM" is required because several functions in googleFlights.ts are serialized and
+    // executed inside the browser by page.evaluate, where `document` and friends exist.
+    "lib": ["ES2022", "DOM"],
+    "types": ["node"],
+
+    "strict": true,
+    // Catches `cells[cells.length - 1]` and friends, of which this codebase has plenty.
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": false,
+    "forceConsistentCasingInFileNames": true,
+
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "sourceMap": true,
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"]
+}

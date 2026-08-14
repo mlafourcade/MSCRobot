@@ -1,0 +1,39 @@
+{
+  "name": "msc-robot",
+  "version": "0.3.0",
+  "description": "Watches Google Flights for a round-trip within a price target and notifies via Telegram",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test test/run.ts",
+    "start": "node dist/index.js",
+    "schedule": "node dist/scheduler.js",
+    "schedule:once": "node dist/scheduler.js --once",
+    "package": "node dist/packageIndex.js",
+    "package:schedule": "node dist/packageScheduler.js",
+    "package:schedule:once": "node dist/packageScheduler.js --once",
+    "report": "tsx scripts/report.ts",
+    "test:telegram": "tsx scripts/test-telegram.ts",
+    "probe": "tsx scripts/probe_calendar.ts",
+    "probe:months": "tsx scripts/probe_months.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "dayjs": "^1.11.9",
+    "dotenv": "^17.4.2",
+    "node-cron": "^4.6.0",
+    "playwright": "^1.40.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.2.0",
+    "tsx": "^4.23.12",
+    "typescript": "^7.0.2"
+  }
+}

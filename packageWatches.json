@@ -1,0 +1,27 @@
+{
+  "schedule": "0 */4 * * *",
+  "timezone": "America/Sao_Paulo",
+  "jitterSeconds": 300,
+  "pauseBetweenWatchesSeconds": 60,
+
+  "defaults": {
+    "minNights": 7,
+    "cruiseTarget": 4500,
+    "flightTarget": 4500,
+    "flightMaxSpanDays": 12,
+    "radiusKm": 500,
+    "maxTier": 1,
+    "maxAttempts": 15
+  },
+
+  "watches": [
+    {
+      "id": "poa-mediterraneo",
+      "description": "Porto Alegre -> Cruzeiro Mediterraneo + voo",
+      "origin": "POA",
+      "destino": "mediterraneo",
+      "start": "+7d",
+      "enabled": true
+    }
+  ]
+}

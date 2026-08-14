@@ -1,0 +1,30 @@
+{
+  "schedule": "0 * * * *",
+  "timezone": "America/Sao_Paulo",
+  "jitterSeconds": 300,
+  "pauseBetweenWatchesSeconds": 30,
+
+  "defaults": {
+    "months": 6,
+    "period": 10,
+    "tolerance": 0,
+    "candidates": 8,
+    "confirm": 5,
+    "currency": "BRL",
+    "adults": 1,
+    "seat": "economy"
+  },
+
+  "watches": [
+    {
+      "id": "poa-mco-10d",
+      "description": "Porto Alegre -> Orlando, 10 dias",
+      "origin": "POA",
+      "destination": "MCO",
+      "start": "+7d",
+      "period": 10,
+      "target": 3800,
+      "enabled": true
+    }
+  ]
+}

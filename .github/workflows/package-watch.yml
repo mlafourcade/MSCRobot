@@ -1,0 +1,62 @@
+name: Package watch (cruzeiro + voo)
+
+# Cron-only trigger: this workflow runs, does one search pass and exits - there is no
+# server listening for Telegram commands in real time. /pausar and /retomar only take
+# effect the next time this fires (see src/telegramCommands.ts).
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+  workflow_dispatch: {}
+
+# Never run two searches at once: if a scheduled trigger fires while the previous run is
+# still going, it waits its turn instead of overlapping or cancelling the one in progress.
+concurrency:
+  group: package-watch
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      # data/ holds the SQLite db (notification dedup state, the Telegram pause flag and
+      # update offset) and cached cookies. Runners are ephemeral, so this is the only thing
+      # carrying state from one run to the next. The save key includes run_id so every run
+      # can save a fresh snapshot; restore-keys falls back to the most recent one saved.
+      - name: Restore persisted data
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: package-data-${{ github.run_id }}
+          restore-keys: |
+            package-data-
+
+      - name: Build
+        run: npm run build
+
+      - name: Run package watcher
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node dist/packageScheduler.js --once
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-scheduler-log-${{ github.run_id }}
+          path: logs/
+          retention-days: 14
+          if-no-files-found: ignore

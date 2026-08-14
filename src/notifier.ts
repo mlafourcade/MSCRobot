@@ -1,0 +1,385 @@
+/**
+ * Telegram notifications, over the Bot HTTP API directly.
+ *
+ * `sendMessage` is a single POST, so there is no reason to carry a client library and
+ * its dependency tree. Using fetch also lets us handle the two things that actually
+ * matter in an unattended watcher: Telegram's 429 back-off (`retry_after`) and the
+ * 4096-character message cap.
+ *
+ * Messages are sent as plain text on purpose: prices, dates and city names routinely
+ * contain `_`, `*`, `[` and `.`, which make the API reject Markdown payloads with
+ * HTTP 400. Formatting is not worth losing an alert over.
+ */
+
+import type { CruiseCandidate, Money, TelegramConfig, TripSummary } from './types';
+
+const API_ROOT = 'https://api.telegram.org';
+const MAX_MESSAGE_CHARS = 4096;
+const REQUEST_TIMEOUT_MS = 15000;
+const MAX_ATTEMPTS = 3;
+
+export class TelegramError extends Error {
+  readonly status: number | null;
+  readonly retryAfter: number | null;
+  readonly retriable: boolean;
+
+  constructor(
+    message: string,
+    { status = null, retryAfter = null, retriable = false }: {
+      status?: number | null;
+      retryAfter?: number | null;
+      retriable?: boolean;
+    } = {}
+  ) {
+    super(message);
+    this.name = 'TelegramError';
+    this.status = status;
+    this.retryAfter = retryAfter;
+    this.retriable = retriable;
+  }
+}
+
+interface ApiResponse<T> {
+  ok?: boolean;
+  result?: T;
+  description?: string;
+  parameters?: { retry_after?: number };
+}
+
+let config: { token: string | null; chatId: string | null } = { token: null, chatId: null };
+
+export function init({ token, chatId }: Partial<TelegramConfig> = {}): boolean {
+  config = { token: token ?? null, chatId: chatId ?? null };
+  return isEnabled();
+}
+
+export function isEnabled(): boolean {
+  return Boolean(config.token && config.chatId);
+}
+
+function assertEnabled(): void {
+  if (!isEnabled()) {
+    throw new TelegramError('Telegram is not configured (TELEGRAM_TOKEN / TELEGRAM_CHAT_ID)');
+  }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Calls one Bot API method, retrying only what is worth retrying.
+ *
+ * 401/403/400 are configuration problems (bad token, bot never started by the user,
+ * malformed payload) and will fail identically forever, so they throw immediately.
+ */
+async function callApi<T>(method: string, payload: Record<string, unknown>): Promise<T> {
+  assertEnabled();
+  let lastError: TelegramError | undefined;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(`${API_ROOT}/bot${config.token}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+    } catch (error) {
+      // Network failure or timeout: worth another try.
+      lastError = new TelegramError(
+        `Network error calling ${method}: ${(error as Error).message}`,
+        { retriable: true }
+      );
+      if (attempt < MAX_ATTEMPTS) await sleep(1000 * attempt);
+      continue;
+    }
+
+    const body = (await response.json().catch(() => ({}))) as ApiResponse<T>;
+    if (response.ok && body.ok && body.result !== undefined) return body.result;
+
+    const description = body.description ?? `HTTP ${response.status}`;
+    const retryAfter = body.parameters?.retry_after ?? null;
+
+    if (response.status === 429) {
+      lastError = new TelegramError(`Rate limited by Telegram: ${description}`, {
+        status: 429,
+        retryAfter,
+        retriable: true
+      });
+      if (attempt < MAX_ATTEMPTS) {
+        await sleep((retryAfter ? retryAfter + 1 : 5) * 1000);
+        continue;
+      }
+    } else if (response.status >= 500) {
+      lastError = new TelegramError(`Telegram server error: ${description}`, {
+        status: response.status,
+        retriable: true
+      });
+      if (attempt < MAX_ATTEMPTS) {
+        await sleep(1000 * attempt);
+        continue;
+      }
+    } else {
+      throw new TelegramError(`${method} failed: ${description}`, {
+        status: response.status,
+        retriable: false
+      });
+    }
+  }
+
+  throw lastError ?? new TelegramError(`${method} failed`);
+}
+
+/**
+ * Splits a message so each part stays under Telegram's cap, breaking on line boundaries
+ * so a table or list is never cut mid-row.
+ */
+export function splitMessage(text: unknown, limit: number = MAX_MESSAGE_CHARS): string[] {
+  const source = String(text ?? '');
+  if (source.length <= limit) return source ? [source] : [];
+
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const line of source.split('\n')) {
+    // A single line longer than the cap has to be hard-split.
+    if (line.length > limit) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      for (let i = 0; i < line.length; i += limit) chunks.push(line.slice(i, i + limit));
+      continue;
+    }
+
+    const candidate = current ? `${current}\n${line}` : line;
+    if (candidate.length > limit) {
+      chunks.push(current);
+      current = line;
+    } else {
+      current = candidate;
+    }
+  }
+
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+export interface SendResult {
+  messageIds: number[];
+  parts: number;
+}
+
+/**
+ * Sends a message, splitting it if needed.
+ * @throws {TelegramError} when the message could not be delivered
+ */
+export async function send(
+  text: string,
+  { chatId = config.chatId, silent = false }: { chatId?: string | null; silent?: boolean } = {}
+): Promise<SendResult> {
+  const parts = splitMessage(text);
+  if (!parts.length) throw new TelegramError('Refusing to send an empty message');
+
+  const messageIds: number[] = [];
+  for (const part of parts) {
+    const result = await callApi<{ message_id: number }>('sendMessage', {
+      chat_id: chatId,
+      text: part,
+      disable_web_page_preview: true,
+      disable_notification: silent
+    });
+    messageIds.push(result.message_id);
+  }
+
+  return { messageIds, parts: parts.length };
+}
+
+/**
+ * Non-throwing variant for call sites that must not abort the run because a notification
+ * failed. The price data is already persisted; losing the message is not fatal.
+ */
+export async function trySend(
+  text: string,
+  options?: { chatId?: string | null; silent?: boolean }
+): Promise<{ ok: boolean; error?: Error }> {
+  try {
+    await send(text, options);
+    return { ok: true };
+  } catch (error) {
+    console.error(`[notifier] ${(error as Error).message}`);
+    return { ok: false, error: error as Error };
+  }
+}
+
+/** Verifies the token and returns the bot identity. Useful for a clear startup failure. */
+export async function validate(): Promise<{ id: number; username: string; name: string }> {
+  const me = await callApi<{ id: number; username: string; first_name: string }>('getMe', {});
+  return { id: me.id, username: me.username, name: me.first_name };
+}
+
+export interface TelegramUpdate {
+  update_id: number;
+  message?: { text?: string; chat: { id: number | string } };
+}
+
+/**
+ * Fetches messages sent to the bot since `offset` (the id right after the last one already
+ * processed). `timeout: 0` makes this a plain non-blocking poll - there is no long-running
+ * process here to hold a long-poll connection open between scheduled runs.
+ */
+export async function getUpdates(offset?: number): Promise<TelegramUpdate[]> {
+  return callApi<TelegramUpdate[]>('getUpdates', {
+    ...(offset !== undefined ? { offset } : {}),
+    timeout: 0,
+    allowed_updates: ['message']
+  });
+}
+
+/** True when a message came from the chat this bot is configured to talk to. */
+export function isOwnChat(chatId: number | string): boolean {
+  return config.chatId !== null && String(chatId) === String(config.chatId);
+}
+
+export function formatMoney(value: number | string, currency?: string | null): string {
+  const amount = Number(value).toLocaleString('pt-BR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2
+  });
+  return currency === 'BRL' ? `R$${amount}` : `${amount} ${currency ?? ''}`.trim();
+}
+
+export function formatTripAlert({
+  origin,
+  destination,
+  target,
+  matches,
+  reason,
+  searchUrlFor
+}: {
+  origin: string;
+  destination: string;
+  target: number;
+  matches: readonly TripSummary[];
+  reason?: string;
+  searchUrlFor?: (trip: TripSummary) => string;
+}): string {
+  const headline =
+    reason === 'new-best'
+      ? 'Novo melhor preço'
+      : reason === 'still-available'
+        ? 'Ainda disponível'
+        : 'Passagem dentro do alvo';
+
+  const lines = [
+    `${headline}: ${origin} -> ${destination}`,
+    `Alvo: ${formatMoney(target, matches[0]?.currency)} (total ida e volta)`,
+    ''
+  ];
+
+  matches.forEach((match, index) => {
+    lines.push(
+      `${index + 1}. ${match.departDate} -> ${match.returnDate} (${match.tripDays} dias): ` +
+        `${formatMoney(match.total, match.currency)}`
+    );
+    if (searchUrlFor) lines.push(`   ${searchUrlFor(match)}`);
+  });
+
+  lines.push('', 'Valores confirmados na pagina de resultados, nao somados.');
+  return lines.join('\n');
+}
+
+export function formatNearMissReport({
+  origin,
+  destination,
+  target,
+  nearMisses
+}: {
+  origin: string;
+  destination: string;
+  target: number;
+  nearMisses: readonly TripSummary[];
+}): string {
+  const lines = [
+    `Nenhuma passagem dentro do alvo: ${origin} -> ${destination}`,
+    `Alvo: ${formatMoney(target, nearMisses[0]?.currency)} (total ida e volta)`,
+    ''
+  ];
+
+  nearMisses.slice(0, 5).forEach((miss) => {
+    const delta = miss.total - target;
+    lines.push(
+      `${miss.departDate} -> ${miss.returnDate}: ${formatMoney(miss.total, miss.currency)} ` +
+        `(+${formatMoney(delta, miss.currency)})${miss.note ? ` [${miss.note}]` : ''}`
+    );
+  });
+
+  return lines.join('\n');
+}
+
+/** A cruise matched to a round-trip flight to its embarkation airport. */
+export interface PackageMatchSummary {
+  cruise: CruiseCandidate;
+  flight: Money;
+  airport: string;
+}
+
+export function formatPackageAlert({
+  origin,
+  destinoLabel,
+  cruiseTarget,
+  flightTarget,
+  match,
+  reason
+}: {
+  origin: string;
+  destinoLabel: string;
+  cruiseTarget: number;
+  flightTarget: number;
+  match: PackageMatchSummary;
+  reason?: string;
+}): string {
+  const headline =
+    reason === 'new-best'
+      ? 'Novo melhor pacote'
+      : reason === 'still-available'
+        ? 'Pacote ainda disponível'
+        : 'Pacote dentro do alvo';
+
+  const { cruise, flight, airport } = match;
+  const currency = flight.currency ?? 'BRL';
+  const total = cruise.fromPrice + flight.price;
+
+  return [
+    `${headline}: ${origin} -> ${destinoLabel}`,
+    `Alvo: cruzeiro <= ${formatMoney(cruiseTarget, currency)} | voo <= ${formatMoney(flightTarget, currency)}`,
+    '',
+    `Cruzeiro: ${formatMoney(cruise.fromPrice, currency)} | ${cruise.nights} noites | ${cruise.ship}`,
+    `  Embarque: ${cruise.embarkPort} em ${cruise.departDate}`,
+    `  Desembarque: ${cruise.disembarkPort} em ${cruise.returnDate}`,
+    `  Visitando: ${cruise.visitedPorts.join(' | ')}`,
+    `Voo ${origin} <-> ${airport}: ${formatMoney(flight.price, currency)}`,
+    '',
+    `TOTAL: ${formatMoney(total, currency)}`
+  ].join('\n');
+}
+
+export function formatFailure({
+  origin,
+  destination,
+  error
+}: {
+  origin: string;
+  destination: string;
+  error: Error;
+}): string {
+  return [
+    `Falha na busca ${origin} -> ${destination}`,
+    `Erro: ${error.name}: ${error.message}`,
+    'Proximo aviso de falha so apos o periodo de silencio.'
+  ].join('\n');
+}
+
+export function formatRecovery({ origin, destination }: { origin: string; destination: string }): string {
+  return `Busca ${origin} -> ${destination} voltou a funcionar.`;
+}
