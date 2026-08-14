@@ -7,7 +7,7 @@
   "defaults": {
     "minNights": 7,
     "cruiseTarget": 4500,
-    "flightTarget": 4500,
+    "flightTarget": 8500,
     "flightMaxSpanDays": 12,
     "radiusKm": 500,
     "maxTier": 1,
