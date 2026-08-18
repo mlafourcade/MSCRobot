@@ -17,7 +17,7 @@
 
 import { airportsNearPort, type AirportTier } from './portAirports';
 import { scanCruises } from './cruiseFinder';
-import type { CruiseCandidate, CruiseClient, CruiseSearchConfig, IsoDate, Money } from './types';
+import type { CruiseCandidate, CruiseClient, CruiseSearchConfig, FlightQuote, IsoDate } from './types';
 
 export const DEFAULTS = {
   // A long-haul route rarely gets cheaper through a small regional field (see
@@ -31,7 +31,7 @@ export const DEFAULTS = {
 export type FlightLookup = (
   airport: string,
   dates: { departDate: IsoDate; returnDate: IsoDate }
-) => Promise<Money | null>;
+) => Promise<FlightQuote | null>;
 
 export interface PackageSearchConfig {
   /** `target` here is the cruise budget cap; see `flightTarget` for the flight's own cap. */
@@ -51,13 +51,13 @@ export interface PackageAttempt {
   cruise: CruiseCandidate;
   /** The airport whose flight ended up cheapest among every one tried within radius. */
   airport: string | null;
-  flight: Money | null;
+  flight: FlightQuote | null;
   outcome: PackageAttemptOutcome;
 }
 
 export interface PackageMatch {
   cruise: CruiseCandidate;
-  flight: Money;
+  flight: FlightQuote;
   airport: string;
 }
 
@@ -77,8 +77,8 @@ async function cheapestFlightNearPort(
   radiusKm: number,
   maxTier: AirportTier,
   target: number
-): Promise<{ airport: string; flight: Money } | null> {
-  let best: { airport: string; flight: Money } | null = null;
+): Promise<{ airport: string; flight: FlightQuote } | null> {
+  let best: { airport: string; flight: FlightQuote } | null = null;
 
   for (const { code } of airportsNearPort(port, radiusKm, maxTier)) {
     const flight = await lookupFlight(code, dates);

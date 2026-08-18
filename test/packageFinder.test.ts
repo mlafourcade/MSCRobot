@@ -37,7 +37,7 @@ const baseCruiseConfig: CruiseSearchConfig = { area: 'MED,MEW', minNights: 7 };
 
 test('findCheapestPackage matches the cheapest cruise when its flight is within budget', async () => {
   const client = fakeCruiseClient([card()]);
-  const lookupFlight: FlightLookup = async () => ({ price: 3000, currency: 'BRL', isCheapest: false });
+  const lookupFlight: FlightLookup = async () => ({ price: 3000, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' });
 
   // airportRadiusKm: 30, maxAirportTier: 3 keeps this scoped to Bari's own airport (BRI,
   // ~10km) - the default tier-1-only search would reach past it to FCO (~393km) instead.
@@ -63,7 +63,7 @@ test('findCheapestPackage falls through to the next-cheapest cruise when the fir
   ]);
 
   const lookupFlight: FlightLookup = async (airport) =>
-    airport === 'BRI' ? { price: 6000, currency: 'BRL', isCheapest: false } : { price: 3200, currency: 'BRL', isCheapest: false };
+    airport === 'BRI' ? { price: 6000, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' } : { price: 3200, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' };
 
   // airportRadiusKm: 30, maxAirportTier: 3 keeps this scoped to one airport per port (BRI
   // ~10km, MRS ~20km; their next-nearest alternatives are 60km+ away), isolating the
@@ -88,7 +88,7 @@ test('findCheapestPackage skips a cruise whose embarkation port has no known air
     card({ fromPrice: 2500, embarkPort: 'Umtown, Nowhere', disembarkPort: 'Umtown, Nowhere' }),
     card({ fromPrice: 2966, embarkPort: 'Marselha (Provença), França', disembarkPort: 'Marselha (Provença), França' })
   ]);
-  const lookupFlight: FlightLookup = async () => ({ price: 3200, currency: 'BRL', isCheapest: false });
+  const lookupFlight: FlightLookup = async () => ({ price: 3200, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' });
 
   const result = await findCheapestPackage(client, lookupFlight, { cruise: baseCruiseConfig, flightTarget: 4500 });
 
@@ -104,7 +104,7 @@ test('findCheapestPackage stops after maxCruiseAttempts and reports attempts-exh
     card({ fromPrice: 2600 }),
     card({ fromPrice: 2700 })
   ]);
-  const lookupFlight: FlightLookup = async () => ({ price: 9000, currency: 'BRL', isCheapest: false }); // always over budget
+  const lookupFlight: FlightLookup = async () => ({ price: 9000, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' }); // always over budget
 
   const result = await findCheapestPackage(client, lookupFlight, {
     cruise: baseCruiseConfig,
@@ -119,7 +119,7 @@ test('findCheapestPackage stops after maxCruiseAttempts and reports attempts-exh
 
 test('findCheapestPackage reports no-cruise-candidates when the cruise scan itself finds nothing', async () => {
   const client = fakeCruiseClient([]);
-  const lookupFlight: FlightLookup = async () => ({ price: 3000, currency: 'BRL', isCheapest: false });
+  const lookupFlight: FlightLookup = async () => ({ price: 3000, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' });
 
   const result = await findCheapestPackage(client, lookupFlight, { cruise: baseCruiseConfig, flightTarget: 4500 });
 
@@ -133,7 +133,7 @@ test('findCheapestPackage treats a null flight (nothing confirmed) as a rejected
     card({ fromPrice: 2736 }),
     card({ fromPrice: 2966, embarkPort: 'Marselha (Provença), França', disembarkPort: 'Marselha (Provença), França' })
   ]);
-  const lookupFlight: FlightLookup = async (airport) => (airport === 'BRI' ? null : { price: 3200, currency: 'BRL', isCheapest: false });
+  const lookupFlight: FlightLookup = async (airport) => (airport === 'BRI' ? null : { price: 3200, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' });
 
   const result = await findCheapestPackage(client, lookupFlight, {
     cruise: baseCruiseConfig,
@@ -153,7 +153,7 @@ test('findCheapestPackage tries a secondary airport within radius when the neare
   // BRI (Bari itself) is expensive; BDS (Brindisi, ~100km away) is within the 200km
   // default radius and cheap enough - no need to fall back to a different cruise at all.
   const lookupFlight: FlightLookup = async (airport) =>
-    airport === 'BRI' ? { price: 6000, currency: 'BRL', isCheapest: false } : { price: 3200, currency: 'BRL', isCheapest: false };
+    airport === 'BRI' ? { price: 6000, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' } : { price: 3200, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' };
 
   const result = await findCheapestPackage(client, lookupFlight, { cruise: baseCruiseConfig, flightTarget: 4500 });
 
@@ -171,7 +171,7 @@ test('findCheapestPackage maxAirportTier restricts the search to major hubs, ski
   // only tier-1 airport within radius - maxAirportTier: 1 must skip BRI entirely.
   const lookupFlight: FlightLookup = async (airport) => {
     tried.push(airport);
-    return airport === 'BRI' ? { price: 1000, currency: 'BRL', isCheapest: false } : { price: 4000, currency: 'BRL', isCheapest: false };
+    return airport === 'BRI' ? { price: 1000, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' } : { price: 4000, currency: 'BRL', isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31' };
   };
 
   const result = await findCheapestPackage(client, lookupFlight, {
@@ -194,7 +194,7 @@ test('findCheapestPackage keeps the cheapest airport tried even when none reach 
   const lookupFlight: FlightLookup = async (airport) => ({
     price: prices[airport] ?? 9999,
     currency: 'BRL',
-    isCheapest: false
+    isCheapest: false, departDate: '2027-01-20', returnDate: '2027-01-31'
   });
 
   const result = await findCheapestPackage(client, lookupFlight, {

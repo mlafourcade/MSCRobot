@@ -39,6 +39,7 @@ export interface PackageWatchDefinition {
   cruiseTarget?: number;
   flightTarget?: number;
   flightMaxSpanDays?: number;
+  preCruiseBufferDays?: number;
   radiusKm?: number;
   maxTier?: 1 | 2 | 3;
   maxAttempts?: number;
@@ -111,6 +112,7 @@ export function buildArgs(watch: PackageWatchDefinition, defaults: Partial<Packa
   push('--cruise-target', merged.cruiseTarget);
   push('--flight-target', merged.flightTarget, 4500);
   push('--flight-max-span', merged.flightMaxSpanDays);
+  push('--pre-cruise-buffer', merged.preCruiseBufferDays);
   push('--radius-km', merged.radiusKm, 500);
   push('--max-tier', merged.maxTier, 1);
   push('--max-attempts', merged.maxAttempts, 15);

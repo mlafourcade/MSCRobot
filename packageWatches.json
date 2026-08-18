@@ -6,9 +6,10 @@
 
   "defaults": {
     "minNights": 7,
-    "cruiseTarget": 4500,
-    "flightTarget": 8500,
-    "flightMaxSpanDays": 12,
+    "cruiseTarget": 3500,
+    "flightTarget": 3500,
+    "flightMaxSpanDays": 14,
+    "preCruiseBufferDays": 3,
     "radiusKm": 500,
     "maxTier": 1,
     "maxAttempts": 15

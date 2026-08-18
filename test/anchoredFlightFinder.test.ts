@@ -49,6 +49,9 @@ function fakeClient({
   };
 }
 
+// Every test below that isn't specifically about the buffer sets preCruiseBufferDays: 0,
+// so the cruise's own embark date (2027-01-24) is directly usable as the latest depart date.
+
 test('findAnchoredFlight picks the cheapest pair bracketing the cruise dates', async () => {
   const client = fakeClient({
     departureCells: [cell('2027-01-19', 5000), cell('2027-01-20', 4000), cell('2027-01-24', 6000)],
@@ -66,7 +69,8 @@ test('findAnchoredFlight picks the cheapest pair bracketing the cruise dates', a
   const result = await findAnchoredFlight(client, {
     anchorDepart: '2027-01-24',
     anchorReturn: '2027-01-31',
-    maxSpanDays: 12
+    maxSpanDays: 12,
+    preCruiseBufferDays: 0
   });
 
   assert.ok(result);
@@ -89,7 +93,8 @@ test('findAnchoredFlight excludes return dates beyond maxSpanDays for a given de
   const result = await findAnchoredFlight(client, {
     anchorDepart: '2027-01-24',
     anchorReturn: '2027-01-31',
-    maxSpanDays: 12
+    maxSpanDays: 12,
+    preCruiseBufferDays: 0
   });
 
   assert.ok(result);
@@ -97,7 +102,7 @@ test('findAnchoredFlight excludes return dates beyond maxSpanDays for a given de
   assert.equal(result!.total, 4500);
 });
 
-test('findAnchoredFlight falls back to the exact anchor pair when the calendar has nothing in the window', async () => {
+test('findAnchoredFlight falls back to the exact latest-depart pair when the calendar has nothing in the window', async () => {
   const client = fakeClient({
     departureCells: [],
     returnCellsByDate: {
@@ -109,7 +114,8 @@ test('findAnchoredFlight falls back to the exact anchor pair when the calendar h
   const result = await findAnchoredFlight(client, {
     anchorDepart: '2027-01-24',
     anchorReturn: '2027-01-31',
-    maxSpanDays: 7 // no slack: maxSpanDays equals the cruise's own night count
+    maxSpanDays: 7, // no slack: maxSpanDays equals the cruise's own night count
+    preCruiseBufferDays: 0
   });
 
   assert.ok(result);
@@ -124,7 +130,8 @@ test('findAnchoredFlight returns null when the calendar has nothing valid at all
   const result = await findAnchoredFlight(client, {
     anchorDepart: '2027-01-24',
     anchorReturn: '2027-01-31',
-    maxSpanDays: 12
+    maxSpanDays: 12,
+    preCruiseBufferDays: 0
   });
 
   assert.equal(result, null);
@@ -140,8 +147,73 @@ test('findAnchoredFlight returns null when the winning calendar pair fails to co
   const result = await findAnchoredFlight(client, {
     anchorDepart: '2027-01-24',
     anchorReturn: '2027-01-31',
-    maxSpanDays: 7
+    maxSpanDays: 7,
+    preCruiseBufferDays: 0
   });
 
   assert.equal(result, null);
+});
+
+test('findAnchoredFlight applies the default 3-day pre-cruise safety buffer', async () => {
+  const client = fakeClient({
+    departureCells: [cell('2027-01-21', 5000), cell('2027-01-24', 6000)],
+    returnCellsByDate: {
+      '2027-01-21': [cell('2027-01-31', 4800)],
+      '2027-01-24': [cell('2027-01-31', 8000)]
+    },
+    confirmations: { '2027-01-21|2027-01-31': { price: 4800, currency: 'BRL', isCheapest: false } }
+  });
+
+  // No preCruiseBufferDays given - defaults to 3, so the latest usable depart date is
+  // 2027-01-21 (cruise embarks 2027-01-24), not the embark date itself.
+  const result = await findAnchoredFlight(client, {
+    anchorDepart: '2027-01-24',
+    anchorReturn: '2027-01-31',
+    maxSpanDays: 15
+  });
+
+  assert.ok(result);
+  assert.equal(result!.departDate, '2027-01-21');
+  assert.equal(client.calls.departures.some((d) => d.date === '2027-01-24'), false);
+});
+
+test('findAnchoredFlight respects a custom preCruiseBufferDays', async () => {
+  const client = fakeClient({
+    departureCells: [cell('2027-01-19', 4500)],
+    returnCellsByDate: { '2027-01-19': [cell('2027-01-31', 4500)] },
+    confirmations: { '2027-01-19|2027-01-31': { price: 4500, currency: 'BRL', isCheapest: false } }
+  });
+
+  const result = await findAnchoredFlight(client, {
+    anchorDepart: '2027-01-24',
+    anchorReturn: '2027-01-31',
+    maxSpanDays: 15,
+    preCruiseBufferDays: 5
+  });
+
+  assert.ok(result);
+  assert.equal(result!.departDate, '2027-01-19'); // 2027-01-24 minus 5 days
+});
+
+test('findAnchoredFlight consumes the buffer from the extraDays budget, leaving no shopping room when maxSpanDays is tight', async () => {
+  const client = fakeClient({
+    // Only the exact latest-depart date (embark - 3) is offered as a candidate.
+    departureCells: [cell('2027-01-15', 2000)], // far cheaper, but outside the window
+    returnCellsByDate: {
+      '2027-01-21': [cell('2027-01-31', 5000)]
+    },
+    confirmations: { '2027-01-21|2027-01-31': { price: 5000, currency: 'BRL', isCheapest: false } }
+  });
+
+  // cruiseNights=7, buffer=3 -> mandatorySpanDays=10 == maxSpanDays -> zero extra slack.
+  const result = await findAnchoredFlight(client, {
+    anchorDepart: '2027-01-24',
+    anchorReturn: '2027-01-31',
+    maxSpanDays: 10,
+    preCruiseBufferDays: 3
+  });
+
+  assert.ok(result);
+  assert.equal(result!.departDate, '2027-01-21');
+  assert.equal(client.calls.departures.length, 1); // the far-cheaper 01-15 was never even tried
 });

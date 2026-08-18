@@ -106,7 +106,13 @@ async function main(): Promise<void> {
       });
       if (!trip) return null;
       console.log(`    melhor voo achado: ${trip.departDate} -> ${trip.returnDate} = R$${trip.total}`);
-      return { price: trip.total, currency: trip.currency, isCheapest: trip.isCheapest };
+      return {
+        price: trip.total,
+        currency: trip.currency,
+        isCheapest: trip.isCheapest,
+        departDate: trip.departDate,
+        returnDate: trip.returnDate
+      };
     } finally {
       await flightClient.close();
     }

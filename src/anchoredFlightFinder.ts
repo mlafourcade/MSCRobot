@@ -3,11 +3,13 @@
  * flexible arrival/departure window around them - as opposed to `tripFinder.ts`, which
  * sweeps a range of months for any pair matching a nominal trip length.
  *
- * The cruise's own dates are the two fixed points: the flight must depart on or before
- * `anchorDepart` (arrive in time to board) and return on or after `anchorReturn` (leave
- * only once the cruise is over). `maxSpanDays` caps the flight's own total trip length
- * (depart to return), so the extra slack - `maxSpanDays` minus the cruise's own night
- * count - can be spent arriving early, leaving late, or both, in any split.
+ * The cruise's own dates are the two fixed points, but the flight must land with a safety
+ * margin to spare, not right up against the wire: `preCruiseBufferDays` pushes the latest
+ * acceptable arrival back from the embarkation date itself, so a delayed or rebooked
+ * flight still leaves time to reach the ship. The return flight, on the other hand, may
+ * depart no earlier than the disembarkation date. `maxSpanDays` caps the flight's own
+ * total trip length (depart to return); whatever slack remains after the mandatory
+ * pre-cruise buffer can be spent arriving earlier still, leaving later, or both.
  *
  * Every departure candidate in that slack is checked against the calendar (cheap), and
  * only the single best pair found is confirmed on the results page (accurate but slow) -
@@ -18,49 +20,63 @@ import dayjs from 'dayjs';
 import { addDays } from './tripFinder';
 import type { FlightsClient, IsoDate, ProgressHandler, TripCandidate } from './types';
 
+export const DEFAULTS = {
+  /** Days the flight must land ahead of the cruise's own embarkation date. */
+  preCruiseBufferDays: 3
+} as const;
+
 export interface AnchoredFlightConfig {
-  /** Latest acceptable departure date - typically the cruise's embarkation date. */
+  /** The cruise's embarkation date - the flight must arrive at least `preCruiseBufferDays` before this. */
   anchorDepart: IsoDate;
   /** Earliest acceptable return date - typically the cruise's disembarkation date. */
   anchorReturn: IsoDate;
   /** Cap on the flight's own total trip length (depart to return), in days. */
   maxSpanDays: number;
+  /** Safety margin, in days, the flight must land ahead of the cruise. Default 3. */
+  preCruiseBufferDays?: number;
 }
 
 /**
- * Finds the cheapest round trip whose dates bracket [anchorDepart, anchorReturn], confirmed
- * on the results page. Returns null when no calendar cell in the window prices out, or when
- * the winning pair fails to confirm.
+ * Finds the cheapest round trip that respects the pre-cruise safety margin and brackets
+ * [anchorDepart, anchorReturn], confirmed on the results page. Returns null when no
+ * calendar cell in the window prices out, or when the winning pair fails to confirm.
  */
 export async function findAnchoredFlight(
   client: FlightsClient,
   config: AnchoredFlightConfig,
   onProgress: ProgressHandler = () => {}
 ): Promise<TripCandidate | null> {
-  const cruiseNights = dayjs(config.anchorReturn).diff(dayjs(config.anchorDepart), 'day');
-  const extraDays = Math.max(0, config.maxSpanDays - cruiseNights);
-  const earliestDepart = addDays(config.anchorDepart, -extraDays);
+  const preCruiseBufferDays = config.preCruiseBufferDays ?? DEFAULTS.preCruiseBufferDays;
 
-  await client.search({ departDate: config.anchorDepart, returnDate: config.anchorReturn });
-  const departureCells = await client.openDepartureCalendar({ untilDate: config.anchorDepart });
+  // The latest the flight may land is the buffer's worth of days before the ship sails -
+  // not the sail date itself. Everything below treats this as the hard ceiling.
+  const latestDepart = addDays(config.anchorDepart, -preCruiseBufferDays);
+
+  const cruiseNights = dayjs(config.anchorReturn).diff(dayjs(config.anchorDepart), 'day');
+  const mandatorySpanDays = cruiseNights + preCruiseBufferDays;
+  const extraDays = Math.max(0, config.maxSpanDays - mandatorySpanDays);
+  const earliestDepart = addDays(latestDepart, -extraDays);
+
+  await client.search({ departDate: latestDepart, returnDate: config.anchorReturn });
+  const departureCells = await client.openDepartureCalendar({ untilDate: latestDepart });
   await onProgress({
     stage: 'departure-calendar',
-    anchorDate: config.anchorDepart,
+    anchorDate: latestDepart,
     count: departureCells.length,
     coverage: {
       requestedFrom: earliestDepart,
-      requestedUntil: config.anchorDepart,
+      requestedUntil: latestDepart,
       pricedUntil: departureCells[departureCells.length - 1]?.date ?? null,
       complete: true
     },
     cells: departureCells
   });
 
-  // The exact anchor date is always worth checking even if the calendar hasn't priced it yet.
+  // The latest allowed date is always worth checking even if the calendar hasn't priced it yet.
   const candidateDates = new Set(
-    departureCells.filter((c) => c.date >= earliestDepart && c.date <= config.anchorDepart).map((c) => c.date)
+    departureCells.filter((c) => c.date >= earliestDepart && c.date <= latestDepart).map((c) => c.date)
   );
-  candidateDates.add(config.anchorDepart);
+  candidateDates.add(latestDepart);
 
   let best: TripCandidate | null = null;
 

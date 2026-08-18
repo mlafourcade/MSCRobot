@@ -19,8 +19,10 @@ import * as db from './db';
 import * as notifier from './notifier';
 import { findCheapestPackage, type FlightLookup } from './packageFinder';
 import { MscCruisesClient } from './mscCruises';
+import { buildCruiseSearchUrl } from './mscCruises';
 import { GoogleFlightsClient } from './googleFlights';
-import { findAnchoredFlight } from './anchoredFlightFinder';
+import { findAnchoredFlight, DEFAULTS as ANCHORED_FLIGHT_DEFAULTS } from './anchoredFlightFinder';
+import { buildSearchUrl } from './tfs';
 import { parseArgs } from './config';
 import type { AirportTier } from './portAirports';
 
@@ -40,6 +42,8 @@ export interface PackageRunConfig {
   radiusKm: number;
   maxTier: AirportTier;
   maxAttempts: number;
+  /** Days the flight must land ahead of the cruise's own embarkation date. */
+  preCruiseBufferDays: number;
   requiredPorts?: string[];
   startDate?: string;
   monthsAhead?: number;
@@ -87,11 +91,18 @@ export async function run(config: PackageRunConfig): Promise<number> {
       const trip = await findAnchoredFlight(flightClient, {
         anchorDepart: dates.departDate,
         anchorReturn: dates.returnDate,
-        maxSpanDays: config.flightMaxSpanDays
+        maxSpanDays: config.flightMaxSpanDays,
+        preCruiseBufferDays: config.preCruiseBufferDays
       });
       if (!trip) return null;
       log(`    melhor voo achado: ${trip.departDate} -> ${trip.returnDate} = ${notifier.formatMoney(trip.total, trip.currency)}`);
-      return { price: trip.total, currency: trip.currency, isCheapest: trip.isCheapest };
+      return {
+        price: trip.total,
+        currency: trip.currency,
+        isCheapest: trip.isCheapest,
+        departDate: trip.departDate,
+        returnDate: trip.returnDate
+      };
     } finally {
       await flightClient.close();
     }
@@ -156,13 +167,35 @@ export async function run(config: PackageRunConfig): Promise<number> {
 
       // Requested verbose mode: report every run's result, not just genuinely new ones.
       if (!config.dryRun && notifier.isEnabled()) {
+        const flightLink = buildSearchUrl({
+          origin: config.origin,
+          destination: airport,
+          departDate: flight.departDate,
+          returnDate: flight.returnDate,
+          adults: 1,
+          seatClass: 'economy',
+          currency: 'BRL'
+        });
+        // Not a deep link to this exact sailing (MSC exposes no such URL) - scoped tight
+        // enough by nights + a 1-month window from the embark date that it should be the
+        // only (or one of very few) itineraries shown.
+        const cruiseLink = buildCruiseSearchUrl({
+          area: config.area,
+          minNights: cruise.nights,
+          maxNights: cruise.nights,
+          startDate: cruise.departDate,
+          monthsAhead: 1
+        });
+
         const sent = await notifier.trySend(
           notifier.formatPackageAlert({
             origin: config.origin,
             destinoLabel: config.destinoLabel,
             cruiseTarget: config.cruiseTarget ?? total,
             flightTarget: config.flightTarget,
-            match: result.match
+            match: result.match,
+            flightLink,
+            cruiseLink
           })
         );
         if (sent.ok) {
@@ -245,6 +278,7 @@ export function loadPackageRunConfig(argv: readonly string[] = process.argv.slic
     radiusKm: flags['radius-km'] !== undefined ? Number(flags['radius-km']) : 500,
     maxTier: maxTier as AirportTier,
     maxAttempts: Number(flags['max-attempts'] ?? 15),
+    preCruiseBufferDays: Number(flags['pre-cruise-buffer'] ?? ANCHORED_FLIGHT_DEFAULTS.preCruiseBufferDays),
     requiredPorts: flags['ports'] ? flags['ports'].split(',').map((p) => p.trim()).filter(Boolean) : undefined,
     startDate,
     monthsAhead: flags['months-ahead'] !== undefined ? Number(flags['months-ahead']) : undefined,
@@ -263,7 +297,7 @@ async function main(): Promise<void> {
           'Usage: node dist/packageIndex.js --origin POA --destino mediterraneo \\',
           '                                  --min-nights 7 --cruise-target 4500 --flight-target 4500',
           '',
-          'Optional: --start --flight-max-span --radius-km --max-tier --max-attempts --ports --months-ahead --headful --dry-run'
+          'Optional: --start --flight-max-span --pre-cruise-buffer --radius-km --max-tier --max-attempts --ports --months-ahead --headful --dry-run'
         ].join('\n')
       );
       return;

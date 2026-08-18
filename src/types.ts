@@ -22,6 +22,12 @@ export interface Money {
   isCheapest: boolean;
 }
 
+/** A priced round trip flight for a specific pair of dates. */
+export interface FlightQuote extends Money {
+  departDate: IsoDate;
+  returnDate: IsoDate;
+}
+
 /**
  * A calendar cell as scraped, before parsing. `selected` and `disabled` are optional
  * because the parser treats their absence as false - the DOM reader always supplies

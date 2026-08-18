@@ -42,11 +42,16 @@ test('a relative start moves with time instead of going stale', () => {
 });
 
 test('buildArgs merges defaults under the watch and applies the tier/attempts defaults', () => {
-  const args = buildArgs(validWatch, { cruiseTarget: 4500, flightTarget: 4500, maxTier: 1, maxAttempts: 15 }, NOW);
+  const args = buildArgs(
+    validWatch,
+    { cruiseTarget: 4500, flightTarget: 4500, maxTier: 1, maxAttempts: 15, preCruiseBufferDays: 3 },
+    NOW
+  );
   assert.equal(args[args.indexOf('--cruise-target') + 1], '4500');
   assert.equal(args[args.indexOf('--flight-target') + 1], '4500');
   assert.equal(args[args.indexOf('--max-tier') + 1], '1');
   assert.equal(args[args.indexOf('--max-attempts') + 1], '15');
+  assert.equal(args[args.indexOf('--pre-cruise-buffer') + 1], '3');
   assert.equal(args[args.indexOf('--destino') + 1], 'mediterraneo');
 });
 

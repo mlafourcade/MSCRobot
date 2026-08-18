@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as notifier from '../src/notifier';
+import type { CruiseCandidate, FlightQuote } from '../src/types';
 
 test('splitMessage leaves short messages alone', () => {
   assert.deepEqual(notifier.splitMessage('curta'), ['curta']);
@@ -74,4 +75,64 @@ test('trySend reports failure instead of throwing', async () => {
   const result = await notifier.trySend('oi');
   assert.equal(result.ok, false);
   assert.equal(result.error?.name, 'TelegramError');
+});
+
+const sampleCruise: CruiseCandidate = {
+  nights: 7,
+  roundTrip: true,
+  embarkPort: 'Gênova (Portofino), Itália',
+  disembarkPort: 'Gênova (Portofino), Itália',
+  visitedPorts: ['Livorno (Florença)', 'Civitavecchia (Roma) , Itália'],
+  ship: 'MSC Sinfonia',
+  fromPrice: 3346,
+  departDate: '2027-02-23',
+  returnDate: '2027-03-02'
+};
+
+const sampleFlight: FlightQuote = {
+  price: 4446,
+  currency: 'BRL',
+  isCheapest: false,
+  departDate: '2027-02-18',
+  returnDate: '2027-03-02'
+};
+
+test('formatPackageAlert includes the flight dates and both purchase links', () => {
+  const message = notifier.formatPackageAlert({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
+    flightLink: 'https://example.test/voo',
+    cruiseLink: 'https://example.test/cruzeiro'
+  });
+
+  assert.match(message, /^Novo Valor: POA -> mediterraneo/);
+  assert.match(message, /Ida: 2027-02-18 \| Volta: 2027-03-02/);
+  assert.match(message, /https:\/\/example\.test\/voo/);
+  assert.match(message, /https:\/\/example\.test\/cruzeiro/);
+  assert.match(message, /TOTAL: R\$7\.792/);
+});
+
+test('formatPackageNoChange reports the route and targets without a match', () => {
+  const message = notifier.formatPackageNoChange({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500
+  });
+
+  assert.match(message, /^Sem Alteração: POA -> mediterraneo/);
+});
+
+test('formatPackageConnectionError includes the underlying error detail', () => {
+  const message = notifier.formatPackageConnectionError({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    error: new Error('boom')
+  });
+
+  assert.match(message, /^Erro de Conexão: POA -> mediterraneo/);
+  assert.match(message, /Detalhe: Error: boom/);
 });

@@ -11,7 +11,7 @@
  * HTTP 400. Formatting is not worth losing an alert over.
  */
 
-import type { CruiseCandidate, Money, TelegramConfig, TripSummary } from './types';
+import type { CruiseCandidate, FlightQuote, Money, TelegramConfig, TripSummary } from './types';
 
 const API_ROOT = 'https://api.telegram.org';
 const MAX_MESSAGE_CHARS = 4096;
@@ -320,26 +320,34 @@ export function formatNearMissReport({
 /** A cruise matched to a round-trip flight to its embarkation airport. */
 export interface PackageMatchSummary {
   cruise: CruiseCandidate;
-  flight: Money;
+  flight: FlightQuote;
   airport: string;
 }
 
 /**
  * "Novo Valor": a package matching the budget was found this run. Sent every run a match
  * exists, not just when it improves on the last one - see packageIndex.ts for why.
+ *
+ * `flightLink`/`cruiseLink` point at a live search for the same dates/route rather than a
+ * single fixed itinerary - neither Google Flights nor MSC exposes a URL for one exact
+ * priced offer, only a search that should surface it (or something very close to it).
  */
 export function formatPackageAlert({
   origin,
   destinoLabel,
   cruiseTarget,
   flightTarget,
-  match
+  match,
+  flightLink,
+  cruiseLink
 }: {
   origin: string;
   destinoLabel: string;
   cruiseTarget: number;
   flightTarget: number;
   match: PackageMatchSummary;
+  flightLink: string;
+  cruiseLink: string;
 }): string {
   const { cruise, flight, airport } = match;
   const currency = flight.currency ?? 'BRL';
@@ -353,7 +361,11 @@ export function formatPackageAlert({
     `  Embarque: ${cruise.embarkPort} em ${cruise.departDate}`,
     `  Desembarque: ${cruise.disembarkPort} em ${cruise.returnDate}`,
     `  Visitando: ${cruise.visitedPorts.join(' | ')}`,
+    `  Comprar: ${cruiseLink}`,
+    '',
     `Voo ${origin} <-> ${airport}: ${formatMoney(flight.price, currency)}`,
+    `  Ida: ${flight.departDate} | Volta: ${flight.returnDate}`,
+    `  Comprar: ${flightLink}`,
     '',
     `TOTAL: ${formatMoney(total, currency)}`
   ].join('\n');
