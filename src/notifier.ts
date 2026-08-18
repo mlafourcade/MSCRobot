@@ -324,34 +324,29 @@ export interface PackageMatchSummary {
   airport: string;
 }
 
+/**
+ * "Novo Valor": a package matching the budget was found this run. Sent every run a match
+ * exists, not just when it improves on the last one - see packageIndex.ts for why.
+ */
 export function formatPackageAlert({
   origin,
   destinoLabel,
   cruiseTarget,
   flightTarget,
-  match,
-  reason
+  match
 }: {
   origin: string;
   destinoLabel: string;
   cruiseTarget: number;
   flightTarget: number;
   match: PackageMatchSummary;
-  reason?: string;
 }): string {
-  const headline =
-    reason === 'new-best'
-      ? 'Novo melhor pacote'
-      : reason === 'still-available'
-        ? 'Pacote ainda disponível'
-        : 'Pacote dentro do alvo';
-
   const { cruise, flight, airport } = match;
   const currency = flight.currency ?? 'BRL';
   const total = cruise.fromPrice + flight.price;
 
   return [
-    `${headline}: ${origin} -> ${destinoLabel}`,
+    `Novo Valor: ${origin} -> ${destinoLabel}`,
     `Alvo: cruzeiro <= ${formatMoney(cruiseTarget, currency)} | voo <= ${formatMoney(flightTarget, currency)}`,
     '',
     `Cruzeiro: ${formatMoney(cruise.fromPrice, currency)} | ${cruise.nights} noites | ${cruise.ship}`,
@@ -362,6 +357,37 @@ export function formatPackageAlert({
     '',
     `TOTAL: ${formatMoney(total, currency)}`
   ].join('\n');
+}
+
+/** "Sem Alteração": the run completed but found nothing within budget this time. */
+export function formatPackageNoChange({
+  origin,
+  destinoLabel,
+  cruiseTarget,
+  flightTarget
+}: {
+  origin: string;
+  destinoLabel: string;
+  cruiseTarget?: number;
+  flightTarget: number;
+}): string {
+  return [
+    `Sem Alteração: ${origin} -> ${destinoLabel}`,
+    `Alvo: cruzeiro <= ${cruiseTarget !== undefined ? formatMoney(cruiseTarget, 'BRL') : '-'} | voo <= ${formatMoney(flightTarget, 'BRL')}`
+  ].join('\n');
+}
+
+/** "Erro de Conexão": the run itself failed (site unreachable, blocked, crashed, ...). */
+export function formatPackageConnectionError({
+  origin,
+  destinoLabel,
+  error
+}: {
+  origin: string;
+  destinoLabel: string;
+  error: Error;
+}): string {
+  return [`Erro de Conexão: ${origin} -> ${destinoLabel}`, `Detalhe: ${error.name}: ${error.message}`].join('\n');
 }
 
 export function formatFailure({

@@ -17,7 +17,6 @@ import 'dotenv/config';
 import dayjs from 'dayjs';
 import * as db from './db';
 import * as notifier from './notifier';
-import * as alertPolicy from './alertPolicy';
 import { findCheapestPackage, type FlightLookup } from './packageFinder';
 import { MscCruisesClient } from './mscCruises';
 import { GoogleFlightsClient } from './googleFlights';
@@ -155,31 +154,21 @@ export async function run(config: PackageRunConfig): Promise<number> {
         total
       });
 
-      // At most a few runs a day, but still: only notify on a genuinely new development.
-      const previous = db.getNotificationState(key);
-      const decision = alertPolicy.decideTripAlert({
-        matches: [{ departDate: cruise.departDate, returnDate: cruise.returnDate, total }],
-        previous,
-        now: new Date().toISOString()
-      });
-
-      if (!config.dryRun && notifier.isEnabled() && decision.shouldNotify) {
+      // Requested verbose mode: report every run's result, not just genuinely new ones.
+      if (!config.dryRun && notifier.isEnabled()) {
         const sent = await notifier.trySend(
           notifier.formatPackageAlert({
             origin: config.origin,
             destinoLabel: config.destinoLabel,
             cruiseTarget: config.cruiseTarget ?? total,
             flightTarget: config.flightTarget,
-            match: result.match,
-            reason: decision.reason
+            match: result.match
           })
         );
-        if (sent.ok && decision.best) {
-          db.recordTripNotification(key, decision.best);
-          log(`Notificação enviada (${decision.reason}).`);
+        if (sent.ok) {
+          db.recordTripNotification(key, { departDate: cruise.departDate, returnDate: cruise.returnDate, total });
+          log('Notificação enviada (Novo Valor).');
         }
-      } else if (!decision.shouldNotify) {
-        log(`Notificação suprimida (${decision.reason}).`);
       }
     } else {
       log(`NADA ENCONTRADO (motivo: ${result.reason})`);
@@ -187,17 +176,20 @@ export async function run(config: PackageRunConfig): Promise<number> {
         const price = a.flight ? notifier.formatMoney(a.flight.price, a.flight.currency) : '-';
         log(`  - ${notifier.formatMoney(a.cruise.fromPrice, 'BRL')} ${a.cruise.embarkPort} -> ${a.airport ?? '-'} ${price}: ${a.outcome}`);
       });
-    }
 
-    // The run completed, so any previously reported outage is over.
-    const beforeClear = db.getNotificationState(key);
-    if (!config.dryRun && notifier.isEnabled()) {
-      const recovery = alertPolicy.decideRecoveryAlert({ previous: beforeClear });
-      if (recovery.shouldNotify) {
-        await notifier.trySend(notifier.formatRecovery({ origin: config.origin, destination: config.destinoLabel }));
-        log('Aviso de recuperação enviado.');
+      if (!config.dryRun && notifier.isEnabled()) {
+        await notifier.trySend(
+          notifier.formatPackageNoChange({
+            origin: config.origin,
+            destinoLabel: config.destinoLabel,
+            cruiseTarget: config.cruiseTarget,
+            flightTarget: config.flightTarget
+          })
+        );
+        log('Notificação enviada (Sem Alteração).');
       }
     }
+
     db.clearFailureState(key);
 
     const stored = db.findPackagesBelowTarget(key, config.cruiseTarget ?? Number.MAX_SAFE_INTEGER);
@@ -294,20 +286,13 @@ async function main(): Promise<void> {
       notifier.init({ token: process.env['TELEGRAM_TOKEN'], chatId: process.env['TELEGRAM_CHAT_ID'] ?? process.env['TELEGRAM_CHAT'] });
       if (notifier.isEnabled()) {
         const key = packageWatchKey(config);
+        // Requested verbose mode: report every failure, no cooldown.
+        await notifier.trySend(
+          notifier.formatPackageConnectionError({ origin: config.origin, destinoLabel: config.destinoLabel, error: failure })
+        );
         try {
           db.init();
-          const previous = db.getNotificationState(key);
-          const decision = alertPolicy.decideFailureAlert({ previous, now: new Date().toISOString() });
-
-          if (decision.shouldNotify) {
-            const sent = await notifier.trySend(
-              notifier.formatFailure({ origin: config.origin, destination: config.destinoLabel, error: failure })
-            );
-            if (sent.ok) db.recordFailureNotification(key);
-          } else {
-            console.error(`Aviso de falha suprimido (${decision.reason}).`);
-            db.recordFailureNotification(key, previous?.lastFailureNotifiedAt ?? undefined);
-          }
+          db.recordFailureNotification(key);
         } catch (stateError) {
           console.error(`Não consegui registrar o estado de falha: ${(stateError as Error).message}`);
         } finally {
