@@ -1,15 +1,17 @@
 name: Package watch (cruzeiro + voo)
 
-# Cron-only trigger: this workflow runs, does one search pass and exits - there is no
-# server listening for Telegram commands in real time. /pausar and /retomar only take
-# effect the next time this fires (see src/telegramCommands.ts).
+# Manual trigger only - the schedule was removed after confirming msccruzeiros.com.br
+# blocks non-Brazilian traffic (HTTP 403, likely Akamai geo/datacenter blocking). Every
+# GitHub-hosted runner is outside Brazil, so a scheduled run always came back with
+# "no-cruise-candidates" - a false "nothing found" rather than a real search. The actual
+# schedule lives on the local Windows Task Scheduler (MSCRobotPackages), which runs from
+# a Brazilian residential IP and works. This workflow is kept for manual runs (e.g. to
+# re-check after a network/proxy change) and as a reference.
 on:
-  schedule:
-    - cron: '0 */4 * * *'
   workflow_dispatch: {}
 
-# Never run two searches at once: if a scheduled trigger fires while the previous run is
-# still going, it waits its turn instead of overlapping or cancelling the one in progress.
+# Never run two searches at once: if this is triggered again while a run is still going,
+# it waits its turn instead of overlapping or cancelling the one in progress.
 concurrency:
   group: package-watch
   cancel-in-progress: false
