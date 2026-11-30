@@ -328,6 +328,35 @@ test('findCheapestPackage checks flights for different in-target cruises concurr
   assert.deepEqual(result.attempts.map((a) => a.cruise.fromPrice), [2500, 2600, 2700]);
 });
 
+test('findCheapestPackage survives one flight lookup throwing, reporting it as an error attempt instead of crashing', async () => {
+  const client = fakeCruiseClient([
+    card({ fromPrice: 2500, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }),
+    card({ fromPrice: 2600, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }),
+    card({ fromPrice: 2700, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' })
+  ]);
+
+  // The middle cruise's flight search blows up (a timeout, a layout change, ...) - the
+  // other two must still be checked and the run must still return a result, not throw.
+  const lookupFlight: FlightLookup = async (_airport, dates) => {
+    if (dates.departDate === '2027-01-31') throw new Error('selectDeparture timeout');
+    return { price: 2000, currency: 'BRL', isCheapest: false, departDate: dates.departDate, returnDate: dates.returnDate };
+  };
+
+  const result = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3000 },
+    flightTarget: 4500,
+    airportRadiusKm: 30,
+    maxAirportTier: 3
+  });
+
+  assert.equal(result.attempts.length, 3);
+  const errored = result.attempts.find((a) => a.cruise.fromPrice === 2600)!;
+  assert.equal(errored.outcome, 'error');
+  assert.match(errored.error ?? '', /selectDeparture timeout/);
+  assert.equal(result.attempts.filter((a) => a.outcome === 'matched').length, 2);
+  assert.ok(result.match); // the two cruises that didn't blow up still produce a winner
+});
+
 test('findCheapestPackage keeps the cheapest airport tried even when none reach budget', async () => {
   const client = fakeCruiseClient([card({ embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' })]);
   // Within 200km of Bari (tier <=3): BRI (~10km), BDS (~104km), FOG (~117km) - all above budget here.

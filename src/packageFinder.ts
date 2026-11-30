@@ -57,7 +57,7 @@ export interface PackageSearchConfig {
   flightConcurrency?: number;
 }
 
-export type PackageAttemptOutcome = 'no-airport-mapping' | 'no-flight-found' | 'flight-over-budget' | 'matched';
+export type PackageAttemptOutcome = 'no-airport-mapping' | 'no-flight-found' | 'flight-over-budget' | 'matched' | 'error';
 
 export interface PackageAttempt {
   cruise: CruiseCandidate;
@@ -65,6 +65,8 @@ export interface PackageAttempt {
   airport: string | null;
   flight: FlightQuote | null;
   outcome: PackageAttemptOutcome;
+  /** Set when `outcome` is 'error' - the underlying failure, for logging. */
+  error?: string;
 }
 
 export interface PackageMatch {
@@ -191,16 +193,24 @@ export async function findCheapestPackage(
     if (!airportsNearPort(cruise.embarkPort, radiusKm, maxTier).length) {
       attempt = { cruise, airport: null, flight: null, outcome: 'no-airport-mapping' };
     } else {
-      const best = await cheapestFlightNearPort(lookupFlight, cruise.embarkPort, dates, radiusKm, maxTier, config.flightTarget);
-      const outcome: PackageAttemptOutcome = !best
-        ? 'no-flight-found'
-        : best.flight.price > config.flightTarget
-          ? 'flight-over-budget'
-          : 'matched';
+      try {
+        const best = await cheapestFlightNearPort(lookupFlight, cruise.embarkPort, dates, radiusKm, maxTier, config.flightTarget);
+        const outcome: PackageAttemptOutcome = !best
+          ? 'no-flight-found'
+          : best.flight.price > config.flightTarget
+            ? 'flight-over-budget'
+            : 'matched';
 
-      attempt = { cruise, airport: best?.airport ?? null, flight: best?.flight ?? null, outcome };
-      // No early return: every in-target date gets checked, so the result can report
-      // each one's own flight price, not just whichever matched first.
+        attempt = { cruise, airport: best?.airport ?? null, flight: best?.flight ?? null, outcome };
+        // No early return: every in-target date gets checked, so the result can report
+        // each one's own flight price, not just whichever matched first.
+      } catch (error) {
+        // One flaky flight search (a timeout, a layout change) must not cost every other
+        // in-target cruise's result too - especially now that the cruise-side survey alone
+        // can run long, losing all of it to a single page's hiccup would be far worse than
+        // before this was exhaustive.
+        attempt = { cruise, airport: null, flight: null, outcome: 'error', error: (error as Error).message };
+      }
     }
 
     await onProgress(attempt);

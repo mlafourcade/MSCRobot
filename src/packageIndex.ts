@@ -139,7 +139,8 @@ export async function run(config: PackageRunConfig): Promise<number> {
         const price = attempt.flight ? notifier.formatMoney(attempt.flight.price, attempt.flight.currency) : '-';
         log(
           `  tentativa: cruzeiro ${notifier.formatMoney(attempt.cruise.fromPrice, 'BRL')} ` +
-            `(${attempt.cruise.embarkPort} em ${attempt.cruise.departDate}) -> voo ${price} [${attempt.outcome}]`
+            `(${attempt.cruise.embarkPort} em ${attempt.cruise.departDate}) -> voo ${price} [${attempt.outcome}]` +
+            `${attempt.error ? ` (${attempt.error})` : ''}`
         );
       }
     );
