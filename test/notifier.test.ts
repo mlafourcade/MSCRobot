@@ -108,7 +108,19 @@ const sampleBestEver: notifier.BestAttemptSummary = {
   firstSeenAt: '2026-11-20T12:00:00.000Z'
 };
 
-test('formatPackageAlert includes the flight dates, both purchase links and the search params', () => {
+// A cheaper combination this run that still lost to the historical best on its own
+// per-leg budget (flight alone over target), so it must be shown, not silently dropped.
+const sampleThisRun: notifier.AttemptSummary = {
+  total: 6900,
+  cruisePrice: 2900,
+  flightPrice: 4000,
+  embarkPort: 'Bari, Itália',
+  cruiseDepartDate: '2027-03-10',
+  cruiseReturnDate: '2027-03-17',
+  airport: 'BRI'
+};
+
+test('formatPackageAlert includes the flight dates, both purchase links, this run and the historical best', () => {
   const message = notifier.formatPackageAlert({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
@@ -118,6 +130,7 @@ test('formatPackageAlert includes the flight dates, both purchase links and the 
     match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
     flightLink: 'https://example.test/voo',
     cruiseLink: 'https://example.test/cruzeiro',
+    thisRun: sampleThisRun,
     bestEver: sampleBestEver
   });
 
@@ -127,37 +140,43 @@ test('formatPackageAlert includes the flight dates, both purchase links and the 
   assert.match(message, /https:\/\/example\.test\/voo/);
   assert.match(message, /https:\/\/example\.test\/cruzeiro/);
   assert.match(message, /TOTAL: R\$7\.792/);
-  assert.match(message, /Menor total já visto: R\$7\.792/);
+  assert.match(message, /Menor valor encontrado nesta busca: R\$6\.900 \(cruzeiro R\$2\.900 \+ voo R\$4\.000\)/);
+  assert.match(message, /Bari, Itália em 2027-03-10 -> 2027-03-17 \| voo via BRI/);
+  assert.match(message, /Menor total já visto \(histórico\): R\$7\.792/);
   assert.match(message, /Visto pela primeira vez em 2026-11-20/);
 });
 
-test('formatPackageNoChange reports the route, targets and the best total ever seen', () => {
+test('formatPackageNoChange reports the route, targets, this run and the best total ever seen', () => {
   const message = notifier.formatPackageNoChange({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
     cruiseTarget: 3500,
     flightTarget: 3500,
     minNights: 7,
+    thisRun: sampleThisRun,
     bestEver: sampleBestEver
   });
 
   assert.match(message, /^Sem Alteração: POA -> mediterraneo/);
   assert.match(message, /mínimo 7 noites/);
-  assert.match(message, /Menor total já visto: R\$7\.792 \(cruzeiro R\$3\.346 \+ voo R\$4\.446\)/);
+  assert.match(message, /Menor valor encontrado nesta busca: R\$6\.900 \(cruzeiro R\$2\.900 \+ voo R\$4\.000\)/);
+  assert.match(message, /Menor total já visto \(histórico\): R\$7\.792 \(cruzeiro R\$3\.346 \+ voo R\$4\.446\)/);
   assert.match(message, /Gênova \(Portofino\), Itália em 2027-02-23 -> 2027-03-02 \| voo via FCO/);
 });
 
-test('formatPackageNoChange says so when nothing has ever been confirmed', () => {
+test('formatPackageNoChange says so when nothing was confirmed this run or ever', () => {
   const message = notifier.formatPackageNoChange({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
     cruiseTarget: 3500,
     flightTarget: 3500,
     minNights: 7,
+    thisRun: null,
     bestEver: null
   });
 
-  assert.match(message, /Menor total já visto: nenhuma tentativa com voo confirmado ainda/);
+  assert.match(message, /Menor valor encontrado nesta busca: nenhum voo confirmado/);
+  assert.match(message, /Menor total já visto \(histórico\): nenhuma tentativa com voo confirmado ainda/);
 });
 
 test('formatPackageConnectionError includes the underlying error detail', () => {

@@ -174,6 +174,17 @@ export async function run(config: PackageRunConfig): Promise<number> {
       });
     }
     const bestEver = db.getBestAttempt(key);
+    const thisRunSummary = bestThisRun
+      ? {
+          total: bestThisRun.total,
+          cruisePrice: bestThisRun.cruise.fromPrice,
+          flightPrice: bestThisRun.flight?.price ?? null,
+          embarkPort: bestThisRun.cruise.embarkPort,
+          cruiseDepartDate: bestThisRun.cruise.departDate,
+          cruiseReturnDate: bestThisRun.cruise.returnDate,
+          airport: bestThisRun.airport
+        }
+      : null;
 
     if (result.match) {
       const { cruise, flight, airport } = result.match;
@@ -231,6 +242,7 @@ export async function run(config: PackageRunConfig): Promise<number> {
             match: result.match,
             flightLink,
             cruiseLink,
+            thisRun: thisRunSummary,
             bestEver
           })
         );
@@ -254,6 +266,7 @@ export async function run(config: PackageRunConfig): Promise<number> {
             cruiseTarget: config.cruiseTarget,
             flightTarget: config.flightTarget,
             minNights: config.minNights,
+            thisRun: thisRunSummary,
             bestEver
           })
         );

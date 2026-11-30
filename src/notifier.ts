@@ -324,12 +324,8 @@ export interface PackageMatchSummary {
   airport: string;
 }
 
-/**
- * The cheapest total ever recorded for a watch, regardless of whether it ever cleared
- * budget - so a "Sem Alteração" day still carries a number to compare against instead of
- * leaving the reader to guess what "the best price" even means right now.
- */
-export interface BestAttemptSummary {
+/** One cruise+flight combination's total, regardless of whether it cleared budget. */
+export interface AttemptSummary {
   total: number;
   cruisePrice: number;
   flightPrice: number | null;
@@ -337,6 +333,14 @@ export interface BestAttemptSummary {
   cruiseDepartDate: string;
   cruiseReturnDate: string;
   airport: string | null;
+}
+
+/**
+ * The cheapest total ever recorded for a watch, regardless of whether it ever cleared
+ * budget - so a "Sem Alteração" day still carries a number to compare against instead of
+ * leaving the reader to guess what "the best price" even means right now.
+ */
+export interface BestAttemptSummary extends AttemptSummary {
   /** ISO timestamp this total was first seen as the best. */
   firstSeenAt: string;
 }
@@ -358,14 +362,35 @@ function formatSearchParams({
   );
 }
 
-function formatBestEverLines(best: BestAttemptSummary | null | undefined, currency = 'BRL'): string[] {
-  if (!best) return ['', 'Menor total já visto: nenhuma tentativa com voo confirmado ainda.'];
+function formatAttemptDetail(attempt: AttemptSummary, currency: string): string {
+  return (
+    `(cruzeiro ${formatMoney(attempt.cruisePrice, currency)}` +
+    `${attempt.flightPrice !== null ? ` + voo ${formatMoney(attempt.flightPrice, currency)}` : ''})`
+  );
+}
+
+/**
+ * This run's own cheapest combination, even when it was rejected (e.g. the flight alone
+ * was over its own target, even though the combined total undercuts the historical best -
+ * worth knowing, not just silently discarded).
+ */
+function formatThisRunLines(thisRun: AttemptSummary | null | undefined, currency = 'BRL'): string[] {
+  if (!thisRun) return ['', 'Menor valor encontrado nesta busca: nenhum voo confirmado.'];
 
   return [
     '',
-    `Menor total já visto: ${formatMoney(best.total, currency)}` +
-      ` (cruzeiro ${formatMoney(best.cruisePrice, currency)}` +
-      `${best.flightPrice !== null ? ` + voo ${formatMoney(best.flightPrice, currency)}` : ''})`,
+    `Menor valor encontrado nesta busca: ${formatMoney(thisRun.total, currency)} ${formatAttemptDetail(thisRun, currency)}`,
+    `  ${thisRun.embarkPort} em ${thisRun.cruiseDepartDate} -> ${thisRun.cruiseReturnDate}` +
+      `${thisRun.airport ? ` | voo via ${thisRun.airport}` : ''}`
+  ];
+}
+
+function formatBestEverLines(best: BestAttemptSummary | null | undefined, currency = 'BRL'): string[] {
+  if (!best) return ['', 'Menor total já visto (histórico): nenhuma tentativa com voo confirmado ainda.'];
+
+  return [
+    '',
+    `Menor total já visto (histórico): ${formatMoney(best.total, currency)} ${formatAttemptDetail(best, currency)}`,
     `  ${best.embarkPort} em ${best.cruiseDepartDate} -> ${best.cruiseReturnDate}` +
       `${best.airport ? ` | voo via ${best.airport}` : ''}`,
     `  Visto pela primeira vez em ${best.firstSeenAt.slice(0, 10)}`
@@ -389,6 +414,7 @@ export function formatPackageAlert({
   match,
   flightLink,
   cruiseLink,
+  thisRun,
   bestEver
 }: {
   origin: string;
@@ -399,6 +425,7 @@ export function formatPackageAlert({
   match: PackageMatchSummary;
   flightLink: string;
   cruiseLink: string;
+  thisRun?: AttemptSummary | null;
   bestEver?: BestAttemptSummary | null;
 }): string {
   const { cruise, flight, airport } = match;
@@ -420,6 +447,7 @@ export function formatPackageAlert({
     `  Comprar: ${flightLink}`,
     '',
     `TOTAL: ${formatMoney(total, currency)}`,
+    ...formatThisRunLines(thisRun, currency),
     ...formatBestEverLines(bestEver, currency)
   ].join('\n');
 }
@@ -431,6 +459,7 @@ export function formatPackageNoChange({
   cruiseTarget,
   flightTarget,
   minNights,
+  thisRun,
   bestEver
 }: {
   origin: string;
@@ -438,11 +467,13 @@ export function formatPackageNoChange({
   cruiseTarget?: number;
   flightTarget: number;
   minNights: number;
+  thisRun?: AttemptSummary | null;
   bestEver?: BestAttemptSummary | null;
 }): string {
   return [
     `Sem Alteração: ${origin} -> ${destinoLabel}`,
     formatSearchParams({ cruiseTarget, flightTarget, minNights }),
+    ...formatThisRunLines(thisRun),
     ...formatBestEverLines(bestEver)
   ].join('\n');
 }
