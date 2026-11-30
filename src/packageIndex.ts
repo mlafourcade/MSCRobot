@@ -44,6 +44,8 @@ export interface PackageRunConfig {
   maxAttempts: number;
   /** How many in-target cruises to check flights for at once. Default 3 (see packageFinder.ts). */
   flightConcurrency: number;
+  /** How many cards past the first over-cruiseTarget one to keep surveying. Default 20 (see packageFinder.ts). */
+  graceCardsAfterTarget: number;
   /** Days the flight must land ahead of the cruise's own embarkation date. */
   preCruiseBufferDays: number;
   requiredPorts?: string[];
@@ -133,7 +135,8 @@ export async function run(config: PackageRunConfig): Promise<number> {
         maxCruiseAttempts: config.maxAttempts,
         airportRadiusKm: config.radiusKm,
         maxAirportTier: config.maxTier,
-        flightConcurrency: config.flightConcurrency
+        flightConcurrency: config.flightConcurrency,
+        graceCardsAfterTarget: config.graceCardsAfterTarget
       },
       (attempt) => {
         const price = attempt.flight ? notifier.formatMoney(attempt.flight.price, attempt.flight.currency) : '-';
@@ -353,6 +356,7 @@ export function loadPackageRunConfig(argv: readonly string[] = process.argv.slic
     maxTier: maxTier as AirportTier,
     maxAttempts: Number(flags['max-attempts'] ?? 15),
     flightConcurrency: Number(flags['flight-concurrency'] ?? PACKAGE_FINDER_DEFAULTS.flightConcurrency),
+    graceCardsAfterTarget: Number(flags['grace-cards'] ?? PACKAGE_FINDER_DEFAULTS.graceCardsAfterTarget),
     preCruiseBufferDays: Number(flags['pre-cruise-buffer'] ?? ANCHORED_FLIGHT_DEFAULTS.preCruiseBufferDays),
     requiredPorts: flags['ports'] ? flags['ports'].split(',').map((p) => p.trim()).filter(Boolean) : undefined,
     startDate,
@@ -372,7 +376,7 @@ async function main(): Promise<void> {
           'Usage: node dist/packageIndex.js --origin POA --destino mediterraneo \\',
           '                                  --min-nights 7 --cruise-target 4500 --flight-target 4500',
           '',
-          'Optional: --start --flight-max-span --pre-cruise-buffer --radius-km --max-tier --max-attempts --flight-concurrency --ports --months-ahead --headful --dry-run'
+          'Optional: --start --flight-max-span --pre-cruise-buffer --radius-km --max-tier --max-attempts --flight-concurrency --grace-cards --ports --months-ahead --headful --dry-run'
         ].join('\n')
       );
       return;

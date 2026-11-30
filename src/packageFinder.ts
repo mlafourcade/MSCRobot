@@ -1,9 +1,13 @@
 /**
  * Crosses cruise itineraries with round-trip flights to their embarkation port.
  *
- * Surveys cruise candidates uncapped by `cruise.target` - cruiseFinder's own price-ascending
- * sort is client-side and has been observed to glitch, so stopping at the first card that
- * *looks* over target risks missing genuinely cheaper ones further down. Every surveyed
+ * Surveys cruise candidates past `cruise.target` - cruiseFinder's own price-ascending sort
+ * is client-side and has been observed to glitch, so stopping at the very first card that
+ * *looks* over target risks missing genuinely cheaper ones further down. Rather than
+ * surveying every card unconditionally (safe, but slow - each one costs a real browser
+ * interaction to confirm its date/price), the survey keeps going for `graceCardsAfterTarget`
+ * cards past the first over-target one, then stops: enough to catch the sort resetting
+ * mid-scan without paying for a full unbounded scan every single run. Every surveyed
  * candidate at or under the cruise target gets a real flight lookup (not just the first
  * one), so the result can report every in-target sailing date and its own flight price,
  * not just whichever one happened to match first.
@@ -31,6 +35,11 @@ export const DEFAULTS = {
   // Cheap to read (no flight lookup), so this can afford to be generous: a safety net
   // against an unbounded survey, not a tight budget like maxCruiseAttempts.
   maxCardsSurveyed: 200,
+  // How many cards past the first one priced over cruiseTarget to keep checking, as a
+  // margin against the site's price sort occasionally resetting mid-scan. Observed in
+  // practice to be comfortably enough: once the sort is holding, prices climb steadily
+  // past target with no cheap stragglers reappearing.
+  graceCardsAfterTarget: 20,
   // Each in-flight lookup is its own browser; higher cuts wall-clock time roughly linearly
   // but costs memory/CPU and opens that many sessions against Google Flights at once.
   flightConcurrency: 3
@@ -53,6 +62,8 @@ export interface PackageSearchConfig {
   maxAirportTier?: AirportTier;
   /** Safety cap on how many cruise cards to read while surveying. Default 200. */
   maxCardsSurveyed?: number;
+  /** How many cards past the first over-cruiseTarget one to keep surveying. Default 20. */
+  graceCardsAfterTarget?: number;
   /** How many in-target cruises to check flights for at once. Default 3. */
   flightConcurrency?: number;
 }
@@ -150,6 +161,7 @@ export async function findCheapestPackage(
 ): Promise<PackageSearchResult> {
   const maxAttempts = config.maxCruiseAttempts ?? DEFAULTS.maxCruiseAttempts;
   const maxCardsSurveyed = config.maxCardsSurveyed ?? DEFAULTS.maxCardsSurveyed;
+  const graceCardsAfterTarget = config.graceCardsAfterTarget ?? DEFAULTS.graceCardsAfterTarget;
   const radiusKm = config.airportRadiusKm ?? DEFAULTS.airportRadiusKm;
   const maxTier = config.maxAirportTier ?? DEFAULTS.maxAirportTier;
   const flightConcurrency = config.flightConcurrency ?? DEFAULTS.flightConcurrency;
@@ -158,6 +170,7 @@ export async function findCheapestPackage(
   const inTargetCruises: CruiseCandidate[] = [];
   let cheapestOverallCruise: CruiseCandidate | null = null;
   let cardsSurveyed = 0;
+  let cardsPastTarget = 0;
 
   // Survey every candidate in price order, uncapped by target here - packageFinder applies
   // the cruise target itself below, rather than letting cruiseFinder stop the scan on it.
@@ -176,7 +189,14 @@ export async function findCheapestPackage(
     }
 
     const withinCruiseTarget = cruiseTarget === undefined || cruise.fromPrice <= cruiseTarget;
-    if (withinCruiseTarget) inTargetCruises.push(cruise);
+    if (withinCruiseTarget) {
+      inTargetCruises.push(cruise);
+    } else if (cruiseTarget !== undefined) {
+      // Past target - keep going for a grace margin in case the site's sort resets
+      // mid-scan (observed before), rather than trusting the very first over-target card.
+      cardsPastTarget += 1;
+      if (cardsPastTarget >= graceCardsAfterTarget) break;
+    }
 
     if (cardsSurveyed >= maxCardsSurveyed) break;
   }

@@ -357,6 +357,48 @@ test('findCheapestPackage survives one flight lookup throwing, reporting it as a
   assert.ok(result.match); // the two cruises that didn't blow up still produce a winner
 });
 
+test('findCheapestPackage catches a cheap card reappearing within the grace window after the sort crosses target', async () => {
+  const cards = [
+    card({ fromPrice: 2000 }),
+    card({ fromPrice: 2100 }),
+    ...Array.from({ length: 5 }, () => card({ fromPrice: 5000 })), // over target, within grace
+    card({ fromPrice: 2200 }), // sort "glitched" and a cheap one reappears mid-scan
+    ...Array.from({ length: 5 }, () => card({ fromPrice: 5100 }))
+  ];
+  const client = fakeCruiseClient(cards);
+  const lookupFlight: FlightLookup = async (_airport, dates) => ({ price: 1000, currency: 'BRL', isCheapest: false, ...dates });
+
+  const result = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3000 },
+    flightTarget: 4500,
+    graceCardsAfterTarget: 20
+  });
+
+  assert.deepEqual(
+    result.inTargetCruises.map((c) => c.fromPrice),
+    [2000, 2100, 2200]
+  );
+});
+
+test('findCheapestPackage stops surveying once the grace window past target is exhausted, missing anything further down', async () => {
+  const graceCardsAfterTarget = 5;
+  const cards = [
+    card({ fromPrice: 2000 }),
+    ...Array.from({ length: graceCardsAfterTarget }, () => card({ fromPrice: 5000 })), // exactly fills the grace window
+    card({ fromPrice: 2100 }) // beyond the window - never reached, even though it's cheap
+  ];
+  const client = fakeCruiseClient(cards);
+  const lookupFlight: FlightLookup = async (_airport, dates) => ({ price: 1000, currency: 'BRL', isCheapest: false, ...dates });
+
+  const result = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3000 },
+    flightTarget: 4500,
+    graceCardsAfterTarget
+  });
+
+  assert.deepEqual(result.inTargetCruises.map((c) => c.fromPrice), [2000]);
+});
+
 test('findCheapestPackage keeps the cheapest airport tried even when none reach budget', async () => {
   const client = fakeCruiseClient([card({ embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' })]);
   // Within 200km of Bari (tier <=3): BRI (~10km), BDS (~104km), FOG (~117km) - all above budget here.

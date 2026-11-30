@@ -13,7 +13,8 @@
     "radiusKm": 500,
     "maxTier": 1,
     "maxAttempts": 15,
-    "flightConcurrency": 3
+    "flightConcurrency": 3,
+    "graceCardsAfterTarget": 20
   },
 
   "watches": [
