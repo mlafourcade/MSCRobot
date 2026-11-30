@@ -1,5 +1,5 @@
 {
-  "schedule": "0 */4 * * *",
+  "schedule": "0 8 * * *",
   "timezone": "America/Sao_Paulo",
   "jitterSeconds": 300,
   "pauseBetweenWatchesSeconds": 60,

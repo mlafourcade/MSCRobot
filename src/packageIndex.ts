@@ -136,10 +136,23 @@ export async function run(config: PackageRunConfig): Promise<number> {
         const price = attempt.flight ? notifier.formatMoney(attempt.flight.price, attempt.flight.currency) : '-';
         log(
           `  tentativa: cruzeiro ${notifier.formatMoney(attempt.cruise.fromPrice, 'BRL')} ` +
-            `(${attempt.cruise.embarkPort}) -> voo ${price} [${attempt.outcome}]`
+            `(${attempt.cruise.embarkPort} em ${attempt.cruise.departDate}) -> voo ${price} [${attempt.outcome}]`
         );
       }
     );
+
+    log(`  cruzeiros dentro do alvo encontrados: ${result.inTargetCruises.length}`);
+    if (result.cheapestOverallCruise) {
+      const c = result.cheapestOverallCruise;
+      log(
+        `  cruzeiro mais barato visto (mesmo fora do alvo): ${notifier.formatMoney(c.fromPrice, 'BRL')} ` +
+          `(${c.departDate} -> ${c.returnDate}, ${c.embarkPort})`
+      );
+    }
+    if (result.cheapestFlightFound) {
+      const f = result.cheapestFlightFound;
+      log(`  menor voo encontrado nesta busca: ${notifier.formatMoney(f.price, f.currency)} via ${f.airport}`);
+    }
 
     // Remembers the cheapest total ever seen for this watch, match or not, so a "Sem
     // Alteração" day still has a real number to show instead of leaving the reader to
@@ -242,6 +255,9 @@ export async function run(config: PackageRunConfig): Promise<number> {
             match: result.match,
             flightLink,
             cruiseLink,
+            inTargetCruises: result.inTargetCruises,
+            cheapestOverallCruise: result.cheapestOverallCruise,
+            cheapestFlightFound: result.cheapestFlightFound,
             thisRun: thisRunSummary,
             bestEver
           })
@@ -266,6 +282,9 @@ export async function run(config: PackageRunConfig): Promise<number> {
             cruiseTarget: config.cruiseTarget,
             flightTarget: config.flightTarget,
             minNights: config.minNights,
+            inTargetCruises: result.inTargetCruises,
+            cheapestOverallCruise: result.cheapestOverallCruise,
+            cheapestFlightFound: result.cheapestFlightFound,
             thisRun: thisRunSummary,
             bestEver
           })

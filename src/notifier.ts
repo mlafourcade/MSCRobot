@@ -345,6 +345,11 @@ export interface BestAttemptSummary extends AttemptSummary {
   firstSeenAt: string;
 }
 
+/** The cheapest flight actually found this run, win or not - see packageFinder.ts. */
+export interface FlightFoundSummary extends FlightQuote {
+  airport: string;
+}
+
 function formatSearchParams({
   cruiseTarget,
   flightTarget,
@@ -385,6 +390,42 @@ function formatThisRunLines(thisRun: AttemptSummary | null | undefined, currency
   ];
 }
 
+/**
+ * Every in-target cruise date actually surveyed this run - requested so the reader can
+ * cross-check against what they see browsing the site themselves, not just trust a single
+ * matched result. Capped at 5 lines so a wide month doesn't blow out the message.
+ */
+function formatInTargetCruisesLines(cruises: readonly CruiseCandidate[], currency = 'BRL'): string[] {
+  if (!cruises.length) return [];
+
+  const lines = ['', `Cruzeiros dentro do alvo encontrados: ${cruises.length}`];
+  cruises.slice(0, 5).forEach((cruise) => {
+    lines.push(`  ${formatMoney(cruise.fromPrice, currency)} | ${cruise.departDate} -> ${cruise.returnDate} | ${cruise.embarkPort}`);
+  });
+  if (cruises.length > 5) lines.push(`  + ${cruises.length - 5} outras`);
+  return lines;
+}
+
+/** The single cheapest cruise sailing seen this run, even if it's priced above target. */
+function formatCheapestOverallCruiseLine(cruise: CruiseCandidate | null | undefined, currency = 'BRL'): string[] {
+  if (!cruise) return [];
+  return [
+    '',
+    `Cruzeiro mais barato encontrado (mesmo fora do alvo): ${formatMoney(cruise.fromPrice, currency)} | ` +
+      `${cruise.departDate} -> ${cruise.returnDate} | ${cruise.embarkPort}`
+  ];
+}
+
+/** The cheapest flight actually confirmed this run, so the reader can sanity-check it. */
+function formatCheapestFlightFoundLine(flight: FlightFoundSummary | null | undefined, fallbackCurrency = 'BRL'): string[] {
+  if (!flight) return [];
+  return [
+    '',
+    `Menor valor de voo encontrado nesta busca: ${formatMoney(flight.price, flight.currency ?? fallbackCurrency)} ` +
+      `via ${flight.airport} (${flight.departDate} -> ${flight.returnDate})`
+  ];
+}
+
 function formatBestEverLines(best: BestAttemptSummary | null | undefined, currency = 'BRL'): string[] {
   if (!best) return ['', 'Menor total já visto (histórico): nenhuma tentativa com voo confirmado ainda.'];
 
@@ -414,6 +455,9 @@ export function formatPackageAlert({
   match,
   flightLink,
   cruiseLink,
+  inTargetCruises,
+  cheapestOverallCruise,
+  cheapestFlightFound,
   thisRun,
   bestEver
 }: {
@@ -425,6 +469,9 @@ export function formatPackageAlert({
   match: PackageMatchSummary;
   flightLink: string;
   cruiseLink: string;
+  inTargetCruises?: readonly CruiseCandidate[];
+  cheapestOverallCruise?: CruiseCandidate | null;
+  cheapestFlightFound?: FlightFoundSummary | null;
   thisRun?: AttemptSummary | null;
   bestEver?: BestAttemptSummary | null;
 }): string {
@@ -435,6 +482,9 @@ export function formatPackageAlert({
   return [
     `Novo Valor: ${origin} -> ${destinoLabel}`,
     formatSearchParams({ cruiseTarget, flightTarget, minNights, currency }),
+    ...formatInTargetCruisesLines(inTargetCruises ?? [], currency),
+    ...formatCheapestOverallCruiseLine(cheapestOverallCruise, currency),
+    ...formatCheapestFlightFoundLine(cheapestFlightFound, currency),
     '',
     `Cruzeiro: ${formatMoney(cruise.fromPrice, currency)} | ${cruise.nights} noites | ${cruise.ship}`,
     `  Embarque: ${cruise.embarkPort} em ${cruise.departDate}`,
@@ -459,6 +509,9 @@ export function formatPackageNoChange({
   cruiseTarget,
   flightTarget,
   minNights,
+  inTargetCruises,
+  cheapestOverallCruise,
+  cheapestFlightFound,
   thisRun,
   bestEver
 }: {
@@ -467,12 +520,18 @@ export function formatPackageNoChange({
   cruiseTarget?: number;
   flightTarget: number;
   minNights: number;
+  inTargetCruises?: readonly CruiseCandidate[];
+  cheapestOverallCruise?: CruiseCandidate | null;
+  cheapestFlightFound?: FlightFoundSummary | null;
   thisRun?: AttemptSummary | null;
   bestEver?: BestAttemptSummary | null;
 }): string {
   return [
     `Sem Alteração: ${origin} -> ${destinoLabel}`,
     formatSearchParams({ cruiseTarget, flightTarget, minNights }),
+    ...formatInTargetCruisesLines(inTargetCruises ?? []),
+    ...formatCheapestOverallCruiseLine(cheapestOverallCruise),
+    ...formatCheapestFlightFoundLine(cheapestFlightFound),
     ...formatThisRunLines(thisRun),
     ...formatBestEverLines(bestEver)
   ].join('\n');

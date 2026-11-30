@@ -146,6 +146,115 @@ test('formatPackageAlert includes the flight dates, both purchase links, this ru
   assert.match(message, /Visto pela primeira vez em 2026-11-20/);
 });
 
+const sampleInTargetCruises: CruiseCandidate[] = [
+  { ...sampleCruise, fromPrice: 3100, departDate: '2027-02-23', returnDate: '2027-03-02' },
+  { ...sampleCruise, fromPrice: 3346, departDate: '2027-03-09', returnDate: '2027-03-16' },
+  { ...sampleCruise, fromPrice: 3400, departDate: '2027-03-23', returnDate: '2027-03-30' }
+];
+
+const sampleCheapestOverallCruise: CruiseCandidate = {
+  ...sampleCruise,
+  fromPrice: 2900,
+  departDate: '2027-04-06',
+  returnDate: '2027-04-13'
+};
+
+const sampleCheapestFlightFound: notifier.FlightFoundSummary = {
+  price: 1890,
+  currency: 'BRL',
+  isCheapest: false,
+  departDate: '2027-03-06',
+  returnDate: '2027-03-16',
+  airport: 'FCO'
+};
+
+test('formatPackageAlert lists every in-target cruise, the cheapest overall cruise, and the cheapest flight found', () => {
+  const message = notifier.formatPackageAlert({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    minNights: 7,
+    match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
+    flightLink: 'https://example.test/voo',
+    cruiseLink: 'https://example.test/cruzeiro',
+    inTargetCruises: sampleInTargetCruises,
+    cheapestOverallCruise: sampleCheapestOverallCruise,
+    cheapestFlightFound: sampleCheapestFlightFound
+  });
+
+  assert.match(message, /Cruzeiros dentro do alvo encontrados: 3/);
+  assert.match(message, /R\$3\.100 \| 2027-02-23 -> 2027-03-02 \| Gênova \(Portofino\), Itália/);
+  assert.match(message, /R\$3\.346 \| 2027-03-09 -> 2027-03-16/);
+  assert.match(message, /R\$3\.400 \| 2027-03-23 -> 2027-03-30/);
+  assert.match(message, /Cruzeiro mais barato encontrado \(mesmo fora do alvo\): R\$2\.900 \| 2027-04-06 -> 2027-04-13/);
+  assert.match(message, /Menor valor de voo encontrado nesta busca: R\$1\.890 via FCO \(2027-03-06 -> 2027-03-16\)/);
+});
+
+test('formatPackageAlert caps the in-target cruise listing at 5 and notes the rest', () => {
+  const many = Array.from({ length: 8 }, (_, i) => ({ ...sampleCruise, fromPrice: 3000 + i, departDate: `2027-0${(i % 9) + 1}-10` }));
+  const message = notifier.formatPackageAlert({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    minNights: 7,
+    match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
+    flightLink: 'https://example.test/voo',
+    cruiseLink: 'https://example.test/cruzeiro',
+    inTargetCruises: many
+  });
+
+  assert.match(message, /Cruzeiros dentro do alvo encontrados: 8/);
+  assert.match(message, /\+ 3 outras/);
+});
+
+test('formatPackageNoChange also surfaces the in-target list, cheapest overall cruise, and cheapest flight found', () => {
+  const message = notifier.formatPackageNoChange({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    minNights: 7,
+    inTargetCruises: sampleInTargetCruises,
+    cheapestOverallCruise: sampleCheapestOverallCruise,
+    cheapestFlightFound: sampleCheapestFlightFound,
+    thisRun: null,
+    bestEver: null
+  });
+
+  assert.match(message, /Cruzeiros dentro do alvo encontrados: 3/);
+  assert.match(message, /Cruzeiro mais barato encontrado \(mesmo fora do alvo\): R\$2\.900/);
+  assert.match(message, /Menor valor de voo encontrado nesta busca: R\$1\.890 via FCO/);
+});
+
+test('formatPackageAlert and formatPackageNoChange omit the survey lines when none of the new fields are passed', () => {
+  const alert = notifier.formatPackageAlert({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    minNights: 7,
+    match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
+    flightLink: 'https://example.test/voo',
+    cruiseLink: 'https://example.test/cruzeiro'
+  });
+  assert.doesNotMatch(alert, /Cruzeiros dentro do alvo/);
+  assert.doesNotMatch(alert, /Cruzeiro mais barato/);
+  assert.doesNotMatch(alert, /Menor valor de voo encontrado nesta busca/);
+
+  const noChange = notifier.formatPackageNoChange({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    minNights: 7
+  });
+  assert.doesNotMatch(noChange, /Cruzeiros dentro do alvo/);
+  assert.doesNotMatch(noChange, /Cruzeiro mais barato/);
+  assert.doesNotMatch(noChange, /Menor valor de voo encontrado nesta busca/);
+});
+
 test('formatPackageNoChange reports the route, targets, this run and the best total ever seen', () => {
   const message = notifier.formatPackageNoChange({
     origin: 'POA',

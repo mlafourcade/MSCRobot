@@ -28,7 +28,15 @@ function fakeCruiseClient(cards: CruiseCard[]): CruiseClient {
     async goToNextPage() {},
     async bestDateFor(cardIndex) {
       const target = cards[cardIndex]!;
-      return { departDate: '2027-01-24', returnDate: '2027-01-31', price: target.fromPrice, isBestPrice: true };
+      // Distinct per card so tests can tell candidates apart by date, not just price.
+      const dates = [
+        { departDate: '2027-01-24', returnDate: '2027-01-31' },
+        { departDate: '2027-01-31', returnDate: '2027-02-07' },
+        { departDate: '2027-02-07', returnDate: '2027-02-14' },
+        { departDate: '2027-02-14', returnDate: '2027-02-21' },
+        { departDate: '2027-02-21', returnDate: '2027-02-28' }
+      ];
+      return { ...dates[cardIndex % dates.length]!, price: target.fromPrice, isBestPrice: true };
     }
   };
 }
@@ -185,6 +193,108 @@ test('findCheapestPackage maxAirportTier restricts the search to major hubs, ski
   assert.ok(result.match);
   assert.equal(result.match!.airport, 'FCO');
   assert.equal(result.match!.flight.price, 4000);
+});
+
+test('findCheapestPackage checks every in-target cruise and picks the globally cheapest total, not just the first match', async () => {
+  const client = fakeCruiseClient([
+    card({ fromPrice: 2500, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }),
+    card({ fromPrice: 2900, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }),
+    card({ fromPrice: 3100, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' })
+  ]);
+
+  // The first in-target cruise (R$2500) matches a flight well within budget (R$1900, total
+  // 4400) - the OLD "return on first match" behavior would stop right there. But the second
+  // candidate (R$2900 cruise + R$1000 flight = total 3900) is cheaper overall, and must still
+  // be checked and preferred, even though it's scanned after a match already happened.
+  const flightByDate: Record<string, number> = {
+    '2027-01-24': 1900,
+    '2027-01-31': 1000,
+    '2027-02-07': 1700
+  };
+  const lookupFlight: FlightLookup = async (_airport, dates) => ({
+    price: flightByDate[dates.departDate] ?? 9999,
+    currency: 'BRL',
+    isCheapest: false,
+    departDate: dates.departDate,
+    returnDate: dates.returnDate
+  });
+
+  const result = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3500 },
+    flightTarget: 4500,
+    airportRadiusKm: 30,
+    maxAirportTier: 3
+  });
+
+  assert.equal(result.attempts.length, 3);
+  assert.equal(result.attempts.every((a) => a.outcome === 'matched'), true);
+  assert.ok(result.match);
+  assert.equal(result.match!.cruise.fromPrice, 2900);
+  assert.equal(result.match!.flight.price, 1000);
+});
+
+test('findCheapestPackage reports inTargetCruises, cheapestOverallCruise, and cheapestFlightFound', async () => {
+  const client = fakeCruiseClient([
+    card({ fromPrice: 2500, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }), // in target
+    card({ fromPrice: 2700, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }), // in target, cheapest flight
+    card({ fromPrice: 4000, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }) // over target but cheapest overall cruise
+  ]);
+
+  const flightByDate: Record<string, number> = {
+    '2027-01-24': 2000,
+    '2027-01-31': 500, // cheapest flight found, but belongs to an in-target cruise anyway
+    '2027-02-07': 100 // cheapest flight overall, but its cruise is over target so never checked
+  };
+  const lookupFlight: FlightLookup = async (_airport, dates) => ({
+    price: flightByDate[dates.departDate] ?? 9999,
+    currency: 'BRL',
+    isCheapest: false,
+    departDate: dates.departDate,
+    returnDate: dates.returnDate
+  });
+
+  const result = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3000 },
+    flightTarget: 4500,
+    airportRadiusKm: 30,
+    maxAirportTier: 3
+  });
+
+  // The 3rd candidate (R$4000) is over target, so it's never checked for a flight - only 2
+  // attempts should exist even though 3 cruises were surveyed.
+  assert.equal(result.attempts.length, 2);
+  assert.equal(result.inTargetCruises.length, 2);
+  assert.deepEqual(result.inTargetCruises.map((c) => c.fromPrice), [2500, 2700]);
+
+  assert.ok(result.cheapestOverallCruise);
+  assert.equal(result.cheapestOverallCruise!.fromPrice, 2500);
+
+  // Cheapest flight actually found is R$500 (from the 2nd, in-target cruise) - the R$100
+  // quote exists in the fixture but its cruise was never surveyed for a flight.
+  assert.ok(result.cheapestFlightFound);
+  assert.equal(result.cheapestFlightFound!.price, 500);
+
+  assert.ok(result.match);
+  assert.equal(result.match!.cruise.fromPrice, 2700);
+});
+
+test('findCheapestPackage sets cheapestOverallCruise even when the cheapest sailing is priced above target', async () => {
+  const client = fakeCruiseClient([
+    card({ fromPrice: 2000, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }) // the only candidate, over target
+  ]);
+  const lookupFlight: FlightLookup = async () => ({ price: 1000, currency: 'BRL', isCheapest: false, departDate: '2027-01-24', returnDate: '2027-01-31' });
+
+  const result = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 1500 }, // below the only cruise's price
+    flightTarget: 4500
+  });
+
+  assert.equal(result.match, null);
+  assert.equal(result.reason, 'no-cruise-candidates');
+  assert.equal(result.inTargetCruises.length, 0);
+  assert.ok(result.cheapestOverallCruise);
+  assert.equal(result.cheapestOverallCruise!.fromPrice, 2000);
+  assert.equal(result.cheapestFlightFound, null); // never checked - no in-target cruise to check a flight for
 });
 
 test('findCheapestPackage keeps the cheapest airport tried even when none reach budget', async () => {
