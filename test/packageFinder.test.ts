@@ -297,6 +297,37 @@ test('findCheapestPackage sets cheapestOverallCruise even when the cheapest sail
   assert.equal(result.cheapestFlightFound, null); // never checked - no in-target cruise to check a flight for
 });
 
+test('findCheapestPackage checks flights for different in-target cruises concurrently, not one at a time', async () => {
+  const client = fakeCruiseClient([
+    card({ fromPrice: 2500, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }),
+    card({ fromPrice: 2600, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }),
+    card({ fromPrice: 2700, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' })
+  ]);
+
+  let inFlight = 0;
+  let maxObserved = 0;
+  const lookupFlight: FlightLookup = async (_airport, dates) => {
+    inFlight += 1;
+    maxObserved = Math.max(maxObserved, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    inFlight -= 1;
+    return { price: 2000, currency: 'BRL', isCheapest: false, departDate: dates.departDate, returnDate: dates.returnDate };
+  };
+
+  const result = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3000 },
+    flightTarget: 4500,
+    airportRadiusKm: 30,
+    maxAirportTier: 3,
+    flightConcurrency: 3
+  });
+
+  assert.ok(maxObserved > 1, `expected overlapping flight lookups, but max observed in flight was ${maxObserved}`);
+  assert.equal(result.attempts.length, 3);
+  // Despite completing in whatever order the concurrent lookups finish, attempts stay in survey (price) order.
+  assert.deepEqual(result.attempts.map((a) => a.cruise.fromPrice), [2500, 2600, 2700]);
+});
+
 test('findCheapestPackage keeps the cheapest airport tried even when none reach budget', async () => {
   const client = fakeCruiseClient([card({ embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' })]);
   // Within 200km of Bari (tier <=3): BRI (~10km), BDS (~104km), FOG (~117km) - all above budget here.

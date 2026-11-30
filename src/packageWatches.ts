@@ -43,6 +43,7 @@ export interface PackageWatchDefinition {
   radiusKm?: number;
   maxTier?: 1 | 2 | 3;
   maxAttempts?: number;
+  flightConcurrency?: number;
   monthsAhead?: number;
   ports?: string;
   headful?: boolean;
@@ -116,6 +117,7 @@ export function buildArgs(watch: PackageWatchDefinition, defaults: Partial<Packa
   push('--radius-km', merged.radiusKm, 500);
   push('--max-tier', merged.maxTier, 1);
   push('--max-attempts', merged.maxAttempts, 15);
+  push('--flight-concurrency', merged.flightConcurrency);
   push('--months-ahead', merged.monthsAhead);
   push('--ports', merged.ports);
 

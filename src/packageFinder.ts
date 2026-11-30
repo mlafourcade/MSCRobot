@@ -11,6 +11,10 @@
  * `lookupFlight` is a plain async function rather than a `FlightsClient`, so this module
  * stays free of Playwright and testable with a fake - the real implementation launches a
  * fresh `GoogleFlightsClient` per call, since each airport tried can differ.
+ *
+ * Flight lookups for different in-target cruises run concurrently (see
+ * `flightConcurrency`) - the returned `attempts` array stays in survey (price) order, but
+ * `onProgress` fires in completion order, which can interleave cruises in a caller's log.
  */
 
 import { airportsNearPort, type AirportTier } from './portAirports';
@@ -26,7 +30,10 @@ export const DEFAULTS = {
   maxAirportTier: 1 as AirportTier,
   // Cheap to read (no flight lookup), so this can afford to be generous: a safety net
   // against an unbounded survey, not a tight budget like maxCruiseAttempts.
-  maxCardsSurveyed: 200
+  maxCardsSurveyed: 200,
+  // Each in-flight lookup is its own browser; higher cuts wall-clock time roughly linearly
+  // but costs memory/CPU and opens that many sessions against Google Flights at once.
+  flightConcurrency: 3
 } as const;
 
 export type FlightLookup = (
@@ -46,6 +53,8 @@ export interface PackageSearchConfig {
   maxAirportTier?: AirportTier;
   /** Safety cap on how many cruise cards to read while surveying. Default 200. */
   maxCardsSurveyed?: number;
+  /** How many in-target cruises to check flights for at once. Default 3. */
+  flightConcurrency?: number;
 }
 
 export type PackageAttemptOutcome = 'no-airport-mapping' | 'no-flight-found' | 'flight-over-budget' | 'matched';
@@ -85,6 +94,30 @@ export interface PackageSearchResult {
 
 export type PackageProgressHandler = (attempt: PackageAttempt) => void | Promise<void>;
 
+/**
+ * Runs `worker` over `items` with at most `limit` in flight at once, returning results in
+ * the same order as `items` regardless of which one finishes first.
+ */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+
+  async function runNext(): Promise<void> {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await worker(items[index]!, index);
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, runNext));
+  return results;
+}
+
 /** Tries every airport near the port, nearest first, and returns the cheapest flight found. */
 async function cheapestFlightNearPort(
   lookupFlight: FlightLookup,
@@ -117,15 +150,17 @@ export async function findCheapestPackage(
   const maxCardsSurveyed = config.maxCardsSurveyed ?? DEFAULTS.maxCardsSurveyed;
   const radiusKm = config.airportRadiusKm ?? DEFAULTS.airportRadiusKm;
   const maxTier = config.maxAirportTier ?? DEFAULTS.maxAirportTier;
+  const flightConcurrency = config.flightConcurrency ?? DEFAULTS.flightConcurrency;
   const cruiseTarget = config.cruise.target;
 
-  const attempts: PackageAttempt[] = [];
   const inTargetCruises: CruiseCandidate[] = [];
   let cheapestOverallCruise: CruiseCandidate | null = null;
   let cardsSurveyed = 0;
 
   // Survey every candidate in price order, uncapped by target here - packageFinder applies
   // the cruise target itself below, rather than letting cruiseFinder stop the scan on it.
+  // This pass is read-only (no flight lookups), so it stays sequential - it's one browser
+  // paging through cruise cards, nothing to parallelize.
   const surveyConfig: CruiseSearchConfig = { ...config.cruise, target: undefined };
 
   for await (const event of scanCruises(cruiseClient, surveyConfig)) {
@@ -139,35 +174,38 @@ export async function findCheapestPackage(
     }
 
     const withinCruiseTarget = cruiseTarget === undefined || cruise.fromPrice <= cruiseTarget;
-    if (withinCruiseTarget) {
-      inTargetCruises.push(cruise);
-
-      if (attempts.length < maxAttempts) {
-        const dates = { departDate: cruise.departDate, returnDate: cruise.returnDate };
-
-        if (!airportsNearPort(cruise.embarkPort, radiusKm, maxTier).length) {
-          const attempt: PackageAttempt = { cruise, airport: null, flight: null, outcome: 'no-airport-mapping' };
-          attempts.push(attempt);
-          await onProgress(attempt);
-        } else {
-          const best = await cheapestFlightNearPort(lookupFlight, cruise.embarkPort, dates, radiusKm, maxTier, config.flightTarget);
-          const outcome: PackageAttemptOutcome = !best
-            ? 'no-flight-found'
-            : best.flight.price > config.flightTarget
-              ? 'flight-over-budget'
-              : 'matched';
-
-          const attempt: PackageAttempt = { cruise, airport: best?.airport ?? null, flight: best?.flight ?? null, outcome };
-          attempts.push(attempt);
-          await onProgress(attempt);
-          // No early return: every in-target date gets checked, so the result can report
-          // each one's own flight price, not just whichever matched first.
-        }
-      }
-    }
+    if (withinCruiseTarget) inTargetCruises.push(cruise);
 
     if (cardsSurveyed >= maxCardsSurveyed) break;
   }
+
+  // Flight lookups are independent per cruise (each opens its own browser), so up to
+  // `flightConcurrency` of them run at once instead of one after another - the dominant
+  // cost is wall-clock time spent waiting on Google Flights, not local CPU.
+  const toCheck = inTargetCruises.slice(0, maxAttempts);
+
+  const attempts = await mapWithConcurrency(toCheck, flightConcurrency, async (cruise) => {
+    const dates = { departDate: cruise.departDate, returnDate: cruise.returnDate };
+    let attempt: PackageAttempt;
+
+    if (!airportsNearPort(cruise.embarkPort, radiusKm, maxTier).length) {
+      attempt = { cruise, airport: null, flight: null, outcome: 'no-airport-mapping' };
+    } else {
+      const best = await cheapestFlightNearPort(lookupFlight, cruise.embarkPort, dates, radiusKm, maxTier, config.flightTarget);
+      const outcome: PackageAttemptOutcome = !best
+        ? 'no-flight-found'
+        : best.flight.price > config.flightTarget
+          ? 'flight-over-budget'
+          : 'matched';
+
+      attempt = { cruise, airport: best?.airport ?? null, flight: best?.flight ?? null, outcome };
+      // No early return: every in-target date gets checked, so the result can report
+      // each one's own flight price, not just whichever matched first.
+    }
+
+    await onProgress(attempt);
+    return attempt;
+  });
 
   const confirmed = attempts.filter(
     (a): a is PackageAttempt & { flight: FlightQuote; airport: string } => a.flight !== null && a.airport !== null
