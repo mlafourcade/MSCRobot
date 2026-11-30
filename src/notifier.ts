@@ -325,6 +325,54 @@ export interface PackageMatchSummary {
 }
 
 /**
+ * The cheapest total ever recorded for a watch, regardless of whether it ever cleared
+ * budget - so a "Sem Alteração" day still carries a number to compare against instead of
+ * leaving the reader to guess what "the best price" even means right now.
+ */
+export interface BestAttemptSummary {
+  total: number;
+  cruisePrice: number;
+  flightPrice: number | null;
+  embarkPort: string;
+  cruiseDepartDate: string;
+  cruiseReturnDate: string;
+  airport: string | null;
+  /** ISO timestamp this total was first seen as the best. */
+  firstSeenAt: string;
+}
+
+function formatSearchParams({
+  cruiseTarget,
+  flightTarget,
+  minNights,
+  currency = 'BRL'
+}: {
+  cruiseTarget?: number;
+  flightTarget: number;
+  minNights: number;
+  currency?: string;
+}): string {
+  return (
+    `Alvo: cruzeiro <= ${cruiseTarget !== undefined ? formatMoney(cruiseTarget, currency) : '-'} | ` +
+    `voo <= ${formatMoney(flightTarget, currency)} | mínimo ${minNights} noites`
+  );
+}
+
+function formatBestEverLines(best: BestAttemptSummary | null | undefined, currency = 'BRL'): string[] {
+  if (!best) return ['', 'Menor total já visto: nenhuma tentativa com voo confirmado ainda.'];
+
+  return [
+    '',
+    `Menor total já visto: ${formatMoney(best.total, currency)}` +
+      ` (cruzeiro ${formatMoney(best.cruisePrice, currency)}` +
+      `${best.flightPrice !== null ? ` + voo ${formatMoney(best.flightPrice, currency)}` : ''})`,
+    `  ${best.embarkPort} em ${best.cruiseDepartDate} -> ${best.cruiseReturnDate}` +
+      `${best.airport ? ` | voo via ${best.airport}` : ''}`,
+    `  Visto pela primeira vez em ${best.firstSeenAt.slice(0, 10)}`
+  ];
+}
+
+/**
  * "Novo Valor": a package matching the budget was found this run. Sent every run a match
  * exists, not just when it improves on the last one - see packageIndex.ts for why.
  *
@@ -337,17 +385,21 @@ export function formatPackageAlert({
   destinoLabel,
   cruiseTarget,
   flightTarget,
+  minNights,
   match,
   flightLink,
-  cruiseLink
+  cruiseLink,
+  bestEver
 }: {
   origin: string;
   destinoLabel: string;
   cruiseTarget: number;
   flightTarget: number;
+  minNights: number;
   match: PackageMatchSummary;
   flightLink: string;
   cruiseLink: string;
+  bestEver?: BestAttemptSummary | null;
 }): string {
   const { cruise, flight, airport } = match;
   const currency = flight.currency ?? 'BRL';
@@ -355,7 +407,7 @@ export function formatPackageAlert({
 
   return [
     `Novo Valor: ${origin} -> ${destinoLabel}`,
-    `Alvo: cruzeiro <= ${formatMoney(cruiseTarget, currency)} | voo <= ${formatMoney(flightTarget, currency)}`,
+    formatSearchParams({ cruiseTarget, flightTarget, minNights, currency }),
     '',
     `Cruzeiro: ${formatMoney(cruise.fromPrice, currency)} | ${cruise.nights} noites | ${cruise.ship}`,
     `  Embarque: ${cruise.embarkPort} em ${cruise.departDate}`,
@@ -367,7 +419,8 @@ export function formatPackageAlert({
     `  Ida: ${flight.departDate} | Volta: ${flight.returnDate}`,
     `  Comprar: ${flightLink}`,
     '',
-    `TOTAL: ${formatMoney(total, currency)}`
+    `TOTAL: ${formatMoney(total, currency)}`,
+    ...formatBestEverLines(bestEver, currency)
   ].join('\n');
 }
 
@@ -376,16 +429,21 @@ export function formatPackageNoChange({
   origin,
   destinoLabel,
   cruiseTarget,
-  flightTarget
+  flightTarget,
+  minNights,
+  bestEver
 }: {
   origin: string;
   destinoLabel: string;
   cruiseTarget?: number;
   flightTarget: number;
+  minNights: number;
+  bestEver?: BestAttemptSummary | null;
 }): string {
   return [
     `Sem Alteração: ${origin} -> ${destinoLabel}`,
-    `Alvo: cruzeiro <= ${cruiseTarget !== undefined ? formatMoney(cruiseTarget, 'BRL') : '-'} | voo <= ${formatMoney(flightTarget, 'BRL')}`
+    formatSearchParams({ cruiseTarget, flightTarget, minNights }),
+    ...formatBestEverLines(bestEver)
   ].join('\n');
 }
 
@@ -393,13 +451,26 @@ export function formatPackageNoChange({
 export function formatPackageConnectionError({
   origin,
   destinoLabel,
-  error
+  cruiseTarget,
+  flightTarget,
+  minNights,
+  error,
+  bestEver
 }: {
   origin: string;
   destinoLabel: string;
+  cruiseTarget?: number;
+  flightTarget: number;
+  minNights: number;
   error: Error;
+  bestEver?: BestAttemptSummary | null;
 }): string {
-  return [`Erro de Conexão: ${origin} -> ${destinoLabel}`, `Detalhe: ${error.name}: ${error.message}`].join('\n');
+  return [
+    `Erro de Conexão: ${origin} -> ${destinoLabel}`,
+    formatSearchParams({ cruiseTarget, flightTarget, minNights }),
+    `Detalhe: ${error.name}: ${error.message}`,
+    ...formatBestEverLines(bestEver)
+  ].join('\n');
 }
 
 export function formatFailure({

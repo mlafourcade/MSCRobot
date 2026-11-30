@@ -88,6 +88,24 @@ const SCHEMA = `
     UNIQUE (watch_key, embark_port, cruise_depart_date)
   );
 
+  CREATE TABLE IF NOT EXISTS best_attempts (
+    watch_key TEXT PRIMARY KEY,
+    origin TEXT NOT NULL,
+    area TEXT NOT NULL,
+    ship TEXT,
+    embark_port TEXT NOT NULL,
+    nights INTEGER,
+    cruise_depart_date TEXT NOT NULL,
+    cruise_return_date TEXT NOT NULL,
+    cruise_price REAL NOT NULL,
+    airport TEXT,
+    flight_price REAL,
+    currency TEXT,
+    total REAL NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_trips_route_total ON trips (origin, destination, total);
   CREATE INDEX IF NOT EXISTS idx_packages_watch_total ON packages (watch_key, total);
 `;
@@ -302,6 +320,112 @@ export function findPackagesBelowTarget(watchKey: string, target: number): Store
         ORDER BY total ASC, cruise_depart_date ASC`
     )
     .all(watchKey, target, today) as StoredPackage[];
+}
+
+export interface BestAttemptInput {
+  watchKey: string;
+  origin: string;
+  area: string;
+  ship?: string | null;
+  embarkPort: string;
+  nights?: number | null;
+  cruiseDepartDate: string;
+  cruiseReturnDate: string;
+  cruisePrice: number;
+  airport?: string | null;
+  flightPrice?: number | null;
+  currency?: string | null;
+  total: number;
+}
+
+export interface StoredBestAttempt {
+  watchKey: string;
+  origin: string;
+  area: string;
+  ship: string | null;
+  embarkPort: string;
+  nights: number | null;
+  cruiseDepartDate: string;
+  cruiseReturnDate: string;
+  cruisePrice: number;
+  airport: string | null;
+  flightPrice: number | null;
+  currency: string | null;
+  total: number;
+  firstSeenAt: IsoTimestamp;
+  lastSeenAt: IsoTimestamp;
+}
+
+/**
+ * Remembers the cheapest total ever seen for a watch, even when it never cleared the
+ * target - so "nothing today" still has a number to compare against instead of a blank.
+ * Replaces the stored attempt only when the new one is strictly cheaper; otherwise just
+ * bumps `last_seen_at`, so the message can say how long that price has been the best.
+ */
+export function recordBestAttemptIfCheaper(attempt: BestAttemptInput, at: IsoTimestamp = new Date().toISOString()): void {
+  const existing = getBestAttempt(attempt.watchKey);
+
+  if (!existing || attempt.total < existing.total) {
+    handle()
+      .prepare(
+        `INSERT INTO best_attempts
+           (watch_key, origin, area, ship, embark_port, nights, cruise_depart_date, cruise_return_date,
+            cruise_price, airport, flight_price, currency, total, first_seen_at, last_seen_at)
+         VALUES (@watchKey, @origin, @area, @ship, @embarkPort, @nights, @cruiseDepartDate, @cruiseReturnDate,
+                 @cruisePrice, @airport, @flightPrice, @currency, @total, @at, @at)
+         ON CONFLICT (watch_key) DO UPDATE SET
+           origin = excluded.origin,
+           area = excluded.area,
+           ship = excluded.ship,
+           embark_port = excluded.embark_port,
+           nights = excluded.nights,
+           cruise_depart_date = excluded.cruise_depart_date,
+           cruise_return_date = excluded.cruise_return_date,
+           cruise_price = excluded.cruise_price,
+           airport = excluded.airport,
+           flight_price = excluded.flight_price,
+           currency = excluded.currency,
+           total = excluded.total,
+           first_seen_at = excluded.first_seen_at,
+           last_seen_at = excluded.first_seen_at`
+      )
+      .run({
+        watchKey: attempt.watchKey,
+        origin: attempt.origin,
+        area: attempt.area,
+        ship: attempt.ship ?? null,
+        embarkPort: attempt.embarkPort,
+        nights: attempt.nights ?? null,
+        cruiseDepartDate: attempt.cruiseDepartDate,
+        cruiseReturnDate: attempt.cruiseReturnDate,
+        cruisePrice: attempt.cruisePrice,
+        airport: attempt.airport ?? null,
+        flightPrice: attempt.flightPrice ?? null,
+        currency: attempt.currency ?? null,
+        total: attempt.total,
+        at
+      });
+    return;
+  }
+
+  handle()
+    .prepare('UPDATE best_attempts SET last_seen_at = ? WHERE watch_key = ?')
+    .run(at, attempt.watchKey);
+}
+
+/** The cheapest total ever recorded for a watch, or null if none has been seen yet. */
+export function getBestAttempt(watchKey: string): StoredBestAttempt | null {
+  const row = handle()
+    .prepare(
+      `SELECT watch_key AS watchKey, origin, area, ship, embark_port AS embarkPort, nights,
+              cruise_depart_date AS cruiseDepartDate, cruise_return_date AS cruiseReturnDate,
+              cruise_price AS cruisePrice, airport, flight_price AS flightPrice, currency, total,
+              first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt
+         FROM best_attempts
+        WHERE watch_key = ?`
+    )
+    .get(watchKey) as StoredBestAttempt | undefined;
+  return row ?? null;
 }
 
 /** Round-trip quotes at or below `target`, cheapest first. Past departures excluded. */

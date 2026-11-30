@@ -97,39 +97,76 @@ const sampleFlight: FlightQuote = {
   returnDate: '2027-03-02'
 };
 
-test('formatPackageAlert includes the flight dates and both purchase links', () => {
+const sampleBestEver: notifier.BestAttemptSummary = {
+  total: 7792,
+  cruisePrice: 3346,
+  flightPrice: 4446,
+  embarkPort: 'Gênova (Portofino), Itália',
+  cruiseDepartDate: '2027-02-23',
+  cruiseReturnDate: '2027-03-02',
+  airport: 'FCO',
+  firstSeenAt: '2026-11-20T12:00:00.000Z'
+};
+
+test('formatPackageAlert includes the flight dates, both purchase links and the search params', () => {
   const message = notifier.formatPackageAlert({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
     cruiseTarget: 3500,
     flightTarget: 3500,
+    minNights: 7,
     match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
     flightLink: 'https://example.test/voo',
-    cruiseLink: 'https://example.test/cruzeiro'
+    cruiseLink: 'https://example.test/cruzeiro',
+    bestEver: sampleBestEver
   });
 
   assert.match(message, /^Novo Valor: POA -> mediterraneo/);
+  assert.match(message, /mínimo 7 noites/);
   assert.match(message, /Ida: 2027-02-18 \| Volta: 2027-03-02/);
   assert.match(message, /https:\/\/example\.test\/voo/);
   assert.match(message, /https:\/\/example\.test\/cruzeiro/);
   assert.match(message, /TOTAL: R\$7\.792/);
+  assert.match(message, /Menor total já visto: R\$7\.792/);
+  assert.match(message, /Visto pela primeira vez em 2026-11-20/);
 });
 
-test('formatPackageNoChange reports the route and targets without a match', () => {
+test('formatPackageNoChange reports the route, targets and the best total ever seen', () => {
   const message = notifier.formatPackageNoChange({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
     cruiseTarget: 3500,
-    flightTarget: 3500
+    flightTarget: 3500,
+    minNights: 7,
+    bestEver: sampleBestEver
   });
 
   assert.match(message, /^Sem Alteração: POA -> mediterraneo/);
+  assert.match(message, /mínimo 7 noites/);
+  assert.match(message, /Menor total já visto: R\$7\.792 \(cruzeiro R\$3\.346 \+ voo R\$4\.446\)/);
+  assert.match(message, /Gênova \(Portofino\), Itália em 2027-02-23 -> 2027-03-02 \| voo via FCO/);
+});
+
+test('formatPackageNoChange says so when nothing has ever been confirmed', () => {
+  const message = notifier.formatPackageNoChange({
+    origin: 'POA',
+    destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    minNights: 7,
+    bestEver: null
+  });
+
+  assert.match(message, /Menor total já visto: nenhuma tentativa com voo confirmado ainda/);
 });
 
 test('formatPackageConnectionError includes the underlying error detail', () => {
   const message = notifier.formatPackageConnectionError({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
+    cruiseTarget: 3500,
+    flightTarget: 3500,
+    minNights: 7,
     error: new Error('boom')
   });
 

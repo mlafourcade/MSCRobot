@@ -141,6 +141,40 @@ export async function run(config: PackageRunConfig): Promise<number> {
       }
     );
 
+    // Remembers the cheapest total ever seen for this watch, match or not, so a "Sem
+    // Alteração" day still has a real number to show instead of leaving the reader to
+    // wonder what "the best price" means right now.
+    const bestThisRun = result.match
+      ? {
+          cruise: result.match.cruise,
+          airport: result.match.airport as string | null,
+          flight: result.match.flight as { price: number; currency: string | null } | null,
+          total: result.match.cruise.fromPrice + result.match.flight.price
+        }
+      : result.attempts
+          .filter((a) => a.flight !== null)
+          .map((a) => ({ cruise: a.cruise, airport: a.airport, flight: a.flight!, total: a.cruise.fromPrice + a.flight!.price }))
+          .sort((a, b) => a.total - b.total)[0];
+
+    if (bestThisRun) {
+      db.recordBestAttemptIfCheaper({
+        watchKey: key,
+        origin: config.origin,
+        area: config.area,
+        ship: bestThisRun.cruise.ship,
+        embarkPort: bestThisRun.cruise.embarkPort,
+        nights: bestThisRun.cruise.nights,
+        cruiseDepartDate: bestThisRun.cruise.departDate,
+        cruiseReturnDate: bestThisRun.cruise.returnDate,
+        cruisePrice: bestThisRun.cruise.fromPrice,
+        airport: bestThisRun.airport,
+        flightPrice: bestThisRun.flight?.price ?? null,
+        currency: bestThisRun.flight?.currency ?? null,
+        total: bestThisRun.total
+      });
+    }
+    const bestEver = db.getBestAttempt(key);
+
     if (result.match) {
       const { cruise, flight, airport } = result.match;
       const total = cruise.fromPrice + flight.price;
@@ -193,9 +227,11 @@ export async function run(config: PackageRunConfig): Promise<number> {
             destinoLabel: config.destinoLabel,
             cruiseTarget: config.cruiseTarget ?? total,
             flightTarget: config.flightTarget,
+            minNights: config.minNights,
             match: result.match,
             flightLink,
-            cruiseLink
+            cruiseLink,
+            bestEver
           })
         );
         if (sent.ok) {
@@ -216,7 +252,9 @@ export async function run(config: PackageRunConfig): Promise<number> {
             origin: config.origin,
             destinoLabel: config.destinoLabel,
             cruiseTarget: config.cruiseTarget,
-            flightTarget: config.flightTarget
+            flightTarget: config.flightTarget,
+            minNights: config.minNights,
+            bestEver
           })
         );
         log('Notificação enviada (Sem Alteração).');
@@ -320,12 +358,20 @@ async function main(): Promise<void> {
       notifier.init({ token: process.env['TELEGRAM_TOKEN'], chatId: process.env['TELEGRAM_CHAT_ID'] ?? process.env['TELEGRAM_CHAT'] });
       if (notifier.isEnabled()) {
         const key = packageWatchKey(config);
-        // Requested verbose mode: report every failure, no cooldown.
-        await notifier.trySend(
-          notifier.formatPackageConnectionError({ origin: config.origin, destinoLabel: config.destinoLabel, error: failure })
-        );
         try {
           db.init();
+          // Requested verbose mode: report every failure, no cooldown.
+          await notifier.trySend(
+            notifier.formatPackageConnectionError({
+              origin: config.origin,
+              destinoLabel: config.destinoLabel,
+              cruiseTarget: config.cruiseTarget,
+              flightTarget: config.flightTarget,
+              minNights: config.minNights,
+              error: failure,
+              bestEver: db.getBestAttempt(key)
+            })
+          );
           db.recordFailureNotification(key);
         } catch (stateError) {
           console.error(`Não consegui registrar o estado de falha: ${(stateError as Error).message}`);
