@@ -18,7 +18,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import dayjs from 'dayjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseCruiseCard, parseCruiseDateOptions, pickBestDateOption } from './cruiseParser';
+import { parseCruiseCard, parseCruiseDateOptions } from './cruiseParser';
 import type { CruiseArea, CruiseCard, CruiseClient, CruiseDateOption, IsoDate } from './types';
 
 export const STATE_PATH = path.resolve(__dirname, '..', 'data', 'browser-state-cruises.json');
@@ -188,7 +188,7 @@ export class MscCruisesClient implements CruiseClient {
     this.currentPage += 1;
   }
 
-  async bestDateFor(cardIndex: number): Promise<CruiseDateOption | null> {
+  async datesFor(cardIndex: number): Promise<CruiseDateOption[]> {
     const page = this.requirePage();
     const card = page.locator('.cruise-card').nth(cardIndex);
 
@@ -199,14 +199,15 @@ export class MscCruisesClient implements CruiseClient {
     }
 
     const rawText = await card.textContent().catch(() => null);
-    if (!rawText) return null;
+    if (!rawText) return [];
 
     const options = parseCruiseDateOptions(rawText);
-    if (options.length) return pickBestDateOption(options);
+    if (options.length) return options;
 
     // Single-date itinerary: nothing to expand, no per-date price table. The only date is
     // whatever the card lists, priced at the card's own fromPrice.
-    return this.readSingleAvailableDate(rawText);
+    const single = this.readSingleAvailableDate(rawText);
+    return single ? [single] : [];
   }
 
   private readSingleAvailableDate(rawText: string): CruiseDateOption | null {

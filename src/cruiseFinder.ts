@@ -2,10 +2,19 @@
  * Cruise search logic.
  *
  * Results come back already sorted by price ascending (`CruiseClient.sortByPriceAscending`),
- * so the scan below can stop the instant a card's `fromPrice` exceeds the target: nothing
- * cheaper remains on this or any later page. Port and duration constraints, on the other
- * hand, must keep scanning past a disqualified card, since a later (still-cheaper-than-target)
- * card may satisfy them.
+ * so once a card's `fromPrice` exceeds the target, everything from here on is normally just
+ * as expensive or more - with one caveat: that sort is client-side state and has been
+ * observed to silently reset mid-scan. Rather than trusting the very first over-target card
+ * and stopping dead (cheap, but risks missing a genuinely cheaper one further down if the
+ * sort glitched) or opening every single card's date panel regardless of price (safe, but
+ * the dominant cost of a whole search), the scan keeps going for `graceCardsAfterTarget`
+ * consecutive over-target cards before giving up - and resets that count the moment an
+ * in-target card reappears, since that's exactly the glitch-recovery case worth the margin.
+ *
+ * A card's own `fromPrice` is only its cheapest date - the other dates it offers are
+ * priced independently and can be well above or below that floor. Every date within target
+ * is its own real sailing candidate, so an in-target card is expanded and every one of its
+ * qualifying dates is yielded, not just whichever earns the card's advertised price.
  *
  * `minNights` is enforced twice: once in the `nights` query list built by the client
  * (openSearch), and again here per card, because MSC's own duration buckets ("6-7", "8+")
@@ -29,7 +38,10 @@ import type {
 
 export const DEFAULTS = {
   maxNights: 60,
-  maxPages: 40
+  maxPages: 40,
+  // How many consecutive over-target cards to keep scanning before giving up - enough
+  // margin to catch the price sort resetting mid-scan without paying for an unbounded one.
+  graceCardsAfterTarget: 20
 } as const;
 
 /** True when every required port name appears (case-insensitive, substring) among the card's ports. */
@@ -61,6 +73,7 @@ export async function* scanCruises(
 ): AsyncGenerator<CruiseScanEvent, void, void> {
   const maxNights = config.maxNights ?? DEFAULTS.maxNights;
   const maxPages = config.maxPages ?? DEFAULTS.maxPages;
+  const graceCardsAfterTarget = config.graceCardsAfterTarget ?? DEFAULTS.graceCardsAfterTarget;
   const requiredPorts = config.requiredPorts ?? [];
 
   await client.openSearch({
@@ -73,6 +86,7 @@ export async function* scanCruises(
   await client.sortByPriceAscending();
 
   let cardsScanned = 0;
+  let cardsPastTarget = 0;
   let page = 1;
 
   while (page <= maxPages) {
@@ -84,9 +98,18 @@ export async function* scanCruises(
       cardsScanned += 1;
 
       if (config.target !== undefined && card.fromPrice > config.target) {
-        yield { type: 'exhausted', reason: 'price-exceeded-target', cardsScanned, pagesScanned: page };
-        return;
+        // Its cheapest date is already over target, so every other date it offers is too -
+        // never worth the (expensive) date panel. Keep a grace margin of consecutive misses
+        // before giving up, in case the price sort has reset and a cheaper card is still
+        // further down.
+        cardsPastTarget += 1;
+        if (cardsPastTarget > graceCardsAfterTarget) {
+          yield { type: 'exhausted', reason: 'price-exceeded-target', cardsScanned, pagesScanned: page };
+          return;
+        }
+        continue;
       }
+      cardsPastTarget = 0;
 
       if (card.nights < config.minNights) {
         await onProgress({ stage: 'candidate-skipped', card, reason: 'nights' });
@@ -98,16 +121,22 @@ export async function* scanCruises(
         continue;
       }
 
-      const date = await client.bestDateFor(i);
-      if (!date) {
-        // The concrete date could not be confirmed; skip rather than guess one.
+      const dates = await client.datesFor(i);
+      if (!dates.length) {
+        // No concrete date could be confirmed; skip rather than guess one.
         await onProgress({ stage: 'candidate-skipped', card, reason: 'unconfirmed-date' });
         continue;
       }
 
-      const candidate: CruiseCandidate = { ...card, departDate: date.departDate, returnDate: date.returnDate };
-      await onProgress({ stage: 'match-found', candidate });
-      yield { type: 'candidate', candidate, cardsScanned, pagesScanned: page };
+      // A card's fromPrice is only its cheapest date - every date within target is its own
+      // real sailing, worth its own flight lookup downstream, not just the one that happens
+      // to earn the card's advertised price.
+      for (const date of dates) {
+        if (config.target !== undefined && date.price > config.target) continue;
+        const candidate: CruiseCandidate = { ...card, departDate: date.departDate, returnDate: date.returnDate, fromPrice: date.price };
+        await onProgress({ stage: 'match-found', candidate });
+        yield { type: 'candidate', candidate, cardsScanned, pagesScanned: page };
+      }
     }
 
     if (!(await client.hasNextPage())) break;

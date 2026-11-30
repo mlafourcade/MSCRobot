@@ -1,16 +1,12 @@
 /**
  * Crosses cruise itineraries with round-trip flights to their embarkation port.
  *
- * Surveys cruise candidates past `cruise.target` - cruiseFinder's own price-ascending sort
- * is client-side and has been observed to glitch, so stopping at the very first card that
- * *looks* over target risks missing genuinely cheaper ones further down. Rather than
- * surveying every card unconditionally (safe, but slow - each one costs a real browser
- * interaction to confirm its date/price), the survey keeps going for `graceCardsAfterTarget`
- * cards past the first over-target one, then stops: enough to catch the sort resetting
- * mid-scan without paying for a full unbounded scan every single run. Every surveyed
- * candidate at or under the cruise target gets a real flight lookup (not just the first
- * one), so the result can report every in-target sailing date and its own flight price,
- * not just whichever one happened to match first.
+ * Every cruise candidate `scanCruises` yields is already at or under `cruise.target` (see
+ * cruiseFinder.ts for how it stays both exhaustive - every qualifying date on a card, not
+ * just its cheapest - and bounded, via a grace margin against the price sort resetting
+ * mid-scan). Each one gets a real flight lookup (not just the first match), so the result
+ * can report every in-target sailing date and its own flight price, not just whichever one
+ * happened to match first.
  *
  * `lookupFlight` is a plain async function rather than a `FlightsClient`, so this module
  * stays free of Playwright and testable with a fake - the real implementation launches a
@@ -35,11 +31,6 @@ export const DEFAULTS = {
   // Cheap to read (no flight lookup), so this can afford to be generous: a safety net
   // against an unbounded survey, not a tight budget like maxCruiseAttempts.
   maxCardsSurveyed: 200,
-  // How many cards past the first one priced over cruiseTarget to keep checking, as a
-  // margin against the site's price sort occasionally resetting mid-scan. Observed in
-  // practice to be comfortably enough: once the sort is holding, prices climb steadily
-  // past target with no cheap stragglers reappearing.
-  graceCardsAfterTarget: 20,
   // Each in-flight lookup is its own browser; higher cuts wall-clock time roughly linearly
   // but costs memory/CPU and opens that many sessions against Google Flights at once.
   flightConcurrency: 3
@@ -60,10 +51,8 @@ export interface PackageSearchConfig {
   airportRadiusKm?: number;
   /** Drop airports below this importance tier (1=major hub only .. 3=include everything). Default 1. */
   maxAirportTier?: AirportTier;
-  /** Safety cap on how many cruise cards to read while surveying. Default 200. */
+  /** Safety cap on how many cruise candidates to read while surveying. Default 200. */
   maxCardsSurveyed?: number;
-  /** How many cards past the first over-cruiseTarget one to keep surveying. Default 20. */
-  graceCardsAfterTarget?: number;
   /** How many in-target cruises to check flights for at once. Default 3. */
   flightConcurrency?: number;
 }
@@ -98,7 +87,13 @@ export interface PackageSearchResult {
   attempts: PackageAttempt[];
   /** Every surveyed cruise candidate at or under the cruise target, price order. */
   inTargetCruises: CruiseCandidate[];
-  /** The single cheapest cruise candidate surveyed, regardless of target. */
+  /**
+   * The single cheapest cruise candidate surveyed. In practice this is `inTargetCruises[0]`
+   * - cruiseFinder only ever opens an in-target card's date panel (that's the expensive
+   * step it skips for anything over target, even the grace-margin stragglers), so there's
+   * nothing cheaper-but-over-target to surface here. Kept as its own field mainly to be
+   * robust against a card's own dates not coming back in strict price order.
+   */
   cheapestOverallCruise: CruiseCandidate | null;
   /** The cheapest flight price found across every attempt, regardless of budget. */
   cheapestFlightFound: CheapestFlightFound | null;
@@ -161,41 +156,27 @@ export async function findCheapestPackage(
 ): Promise<PackageSearchResult> {
   const maxAttempts = config.maxCruiseAttempts ?? DEFAULTS.maxCruiseAttempts;
   const maxCardsSurveyed = config.maxCardsSurveyed ?? DEFAULTS.maxCardsSurveyed;
-  const graceCardsAfterTarget = config.graceCardsAfterTarget ?? DEFAULTS.graceCardsAfterTarget;
   const radiusKm = config.airportRadiusKm ?? DEFAULTS.airportRadiusKm;
   const maxTier = config.maxAirportTier ?? DEFAULTS.maxAirportTier;
   const flightConcurrency = config.flightConcurrency ?? DEFAULTS.flightConcurrency;
-  const cruiseTarget = config.cruise.target;
 
   const inTargetCruises: CruiseCandidate[] = [];
   let cheapestOverallCruise: CruiseCandidate | null = null;
   let cardsSurveyed = 0;
-  let cardsPastTarget = 0;
 
-  // Survey every candidate in price order, uncapped by target here - packageFinder applies
-  // the cruise target itself below, rather than letting cruiseFinder stop the scan on it.
-  // This pass is read-only (no flight lookups), so it stays sequential - it's one browser
-  // paging through cruise cards, nothing to parallelize.
-  const surveyConfig: CruiseSearchConfig = { ...config.cruise, target: undefined };
-
-  for await (const event of scanCruises(cruiseClient, surveyConfig)) {
+  // scanCruises itself enforces cruise.target (every qualifying date on every in-target
+  // card, bounded by a grace margin past it - see cruiseFinder.ts), so every candidate
+  // here is already in-target. This pass is read-only (no flight lookups), so it stays
+  // sequential - it's one browser paging through cruise cards, nothing to parallelize.
+  for await (const event of scanCruises(cruiseClient, config.cruise)) {
     if (event.type === 'exhausted') break;
 
     const cruise = event.candidate;
     cardsSurveyed += 1;
+    inTargetCruises.push(cruise);
 
     if (!cheapestOverallCruise || cruise.fromPrice < cheapestOverallCruise.fromPrice) {
       cheapestOverallCruise = cruise;
-    }
-
-    const withinCruiseTarget = cruiseTarget === undefined || cruise.fromPrice <= cruiseTarget;
-    if (withinCruiseTarget) {
-      inTargetCruises.push(cruise);
-    } else if (cruiseTarget !== undefined) {
-      // Past target - keep going for a grace margin in case the site's sort resets
-      // mid-scan (observed before), rather than trusting the very first over-target card.
-      cardsPastTarget += 1;
-      if (cardsPastTarget >= graceCardsAfterTarget) break;
     }
 
     if (cardsSurveyed >= maxCardsSurveyed) break;

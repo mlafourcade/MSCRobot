@@ -220,6 +220,12 @@ export interface CruiseSearchConfig {
   startDate?: IsoDate;
   /** How many months past `startDate` to search. Only used when `startDate` is set. Default 12. */
   monthsAhead?: number;
+  /**
+   * How many consecutive over-`target` cards to keep scanning before giving up, instead of
+   * stopping at the very first one - a margin against the site's price sort occasionally
+   * resetting mid-scan. Default 20 (see cruiseFinder.ts).
+   */
+  graceCardsAfterTarget?: number;
 }
 
 export interface CruiseSearchResult {
@@ -257,6 +263,6 @@ export interface CruiseClient {
   readCurrentPageCards(): Promise<CruiseCard[]>;
   hasNextPage(): Promise<boolean>;
   goToNextPage(): Promise<void>;
-  /** Expands the date panel for the card at `cardIndex` (0-based, current page) and reads its best date. */
-  bestDateFor(cardIndex: number): Promise<CruiseDateOption | null>;
+  /** Expands the date panel for the card at `cardIndex` (0-based, current page) and reads every sailing date it offers. */
+  datesFor(cardIndex: number): Promise<CruiseDateOption[]>;
 }

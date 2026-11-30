@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardMatchesPorts, findCheapestCruise } from '../src/cruiseFinder';
+import { cardMatchesPorts, findCheapestCruise, scanCruises } from '../src/cruiseFinder';
 import type { CruiseCard, CruiseClient, CruiseDateOption, CruiseSearchConfig } from '../src/types';
 
 const card = (overrides: Partial<CruiseCard> = {}): CruiseCard => ({
@@ -19,7 +19,7 @@ interface FakeCalls {
   sorted: boolean;
   pagesRead: number;
   nextPageCalls: number;
-  bestDateCalls: number[];
+  datesCalls: number[];
 }
 
 /** Minimal stand-in for the Playwright MSC client: a fixed sequence of pages. */
@@ -28,9 +28,9 @@ function fakeClient({
   datesByCard
 }: {
   pages: CruiseCard[][];
-  datesByCard?: Record<string, CruiseDateOption | null>;
+  datesByCard?: Record<string, CruiseDateOption[] | null>;
 }): CruiseClient & { calls: FakeCalls } {
-  const calls: FakeCalls = { opened: null, sorted: false, pagesRead: 0, nextPageCalls: 0, bestDateCalls: [] };
+  const calls: FakeCalls = { opened: null, sorted: false, pagesRead: 0, nextPageCalls: 0, datesCalls: [] };
   let currentPage = 0;
 
   return {
@@ -52,11 +52,11 @@ function fakeClient({
       currentPage += 1;
       calls.nextPageCalls += 1;
     },
-    async bestDateFor(cardIndex) {
-      calls.bestDateCalls.push(cardIndex);
+    async datesFor(cardIndex) {
+      calls.datesCalls.push(cardIndex);
       const key = `${currentPage}:${cardIndex}`;
-      if (datesByCard && key in datesByCard) return datesByCard[key]!;
-      return { departDate: '2027-01-24', returnDate: '2027-01-31', price: pages[currentPage]![cardIndex]!.fromPrice, isBestPrice: true };
+      if (datesByCard && key in datesByCard) return datesByCard[key] ?? [];
+      return [{ departDate: '2027-01-24', returnDate: '2027-01-31', price: pages[currentPage]![cardIndex]!.fromPrice, isBestPrice: true }];
     }
   };
 }
@@ -106,18 +106,58 @@ test('findCheapestCruise skips cards missing a required port and keeps scanning'
   assert.equal(result.match!.fromPrice, 2966);
 });
 
-test('findCheapestCruise stops as soon as price exceeds target, without scanning further', async () => {
+test('findCheapestCruise stops once the grace margin past target is exhausted, without ever opening an over-target card', async () => {
   const client = fakeClient({
     pages: [
       [card({ fromPrice: 4600, embarkPort: 'Marselha (Provença), França', disembarkPort: 'Marselha (Provença), França' })]
     ]
   });
-  const result = await findCheapestCruise(client, { ...baseConfig, target: 4500, requiredPorts: ['Marselha'] });
+  // graceCardsAfterTarget: 0 means no margin at all - exhausts on the very first over-target card.
+  const result = await findCheapestCruise(client, { ...baseConfig, target: 4500, graceCardsAfterTarget: 0, requiredPorts: ['Marselha'] });
 
   assert.equal(result.match, null);
   assert.equal(result.reason, 'price-exceeded-target');
-  // The port-matching card was never reached because price ordering says nothing cheaper follows.
-  assert.equal(client.calls.bestDateCalls.length, 0);
+  // Its own fromPrice already says it's over target - never worth opening its date panel.
+  assert.equal(client.calls.datesCalls.length, 0);
+});
+
+test('findCheapestCruise keeps scanning past target for the grace margin, and resets it when a cheap card reappears', async () => {
+  const client = fakeClient({
+    pages: [
+      [
+        card({ fromPrice: 4800 }), // over target, within grace
+        card({ fromPrice: 4900 }), // over target, within grace
+        card({ fromPrice: 4200, embarkPort: 'Marselha (Provença), França', disembarkPort: 'Marselha (Provença), França' }) // sort "glitched" - cheap again
+      ]
+    ]
+  });
+  const result = await findCheapestCruise(client, { ...baseConfig, target: 4500, graceCardsAfterTarget: 5, requiredPorts: ['Marselha'] });
+
+  assert.equal(result.match!.fromPrice, 4200);
+  // Only the recovered in-target card's panel was ever opened.
+  assert.deepEqual(client.calls.datesCalls, [2]);
+});
+
+test('findCheapestCruise expands an in-target card into one candidate per qualifying date, not just its cheapest', async () => {
+  const client = fakeClient({
+    pages: [[card({ fromPrice: 2000 })]],
+    datesByCard: {
+      '0:0': [
+        { departDate: '2027-01-10', returnDate: '2027-01-17', price: 2000, isBestPrice: true },
+        { departDate: '2027-02-10', returnDate: '2027-02-17', price: 2400, isBestPrice: false },
+        { departDate: '2027-07-10', returnDate: '2027-07-17', price: 5000, isBestPrice: false } // high season, over target
+      ]
+    }
+  });
+
+  const candidates: number[] = [];
+  for await (const event of scanCruises(client, { ...baseConfig, target: 4500 })) {
+    if (event.type === 'candidate') candidates.push(event.candidate.fromPrice);
+  }
+
+  // Both in-target dates surface as their own candidate, each with its own real price -
+  // the over-target (high season) date on the very same card is left out.
+  assert.deepEqual(candidates, [2000, 2400]);
 });
 
 test('findCheapestCruise paginates when no card on the first page qualifies', async () => {

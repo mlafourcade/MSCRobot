@@ -18,6 +18,7 @@ import dayjs from 'dayjs';
 import * as db from './db';
 import * as notifier from './notifier';
 import { findCheapestPackage, DEFAULTS as PACKAGE_FINDER_DEFAULTS, type FlightLookup } from './packageFinder';
+import { DEFAULTS as CRUISE_FINDER_DEFAULTS } from './cruiseFinder';
 import { MscCruisesClient } from './mscCruises';
 import { buildCruiseSearchUrl } from './mscCruises';
 import { GoogleFlightsClient } from './googleFlights';
@@ -129,14 +130,14 @@ export async function run(config: PackageRunConfig): Promise<number> {
           target: config.cruiseTarget,
           requiredPorts: config.requiredPorts,
           startDate: config.startDate,
-          monthsAhead: config.monthsAhead
+          monthsAhead: config.monthsAhead,
+          graceCardsAfterTarget: config.graceCardsAfterTarget
         },
         flightTarget: config.flightTarget,
         maxCruiseAttempts: config.maxAttempts,
         airportRadiusKm: config.radiusKm,
         maxAirportTier: config.maxTier,
-        flightConcurrency: config.flightConcurrency,
-        graceCardsAfterTarget: config.graceCardsAfterTarget
+        flightConcurrency: config.flightConcurrency
       },
       (attempt) => {
         const price = attempt.flight ? notifier.formatMoney(attempt.flight.price, attempt.flight.currency) : '-';
@@ -356,7 +357,7 @@ export function loadPackageRunConfig(argv: readonly string[] = process.argv.slic
     maxTier: maxTier as AirportTier,
     maxAttempts: Number(flags['max-attempts'] ?? 15),
     flightConcurrency: Number(flags['flight-concurrency'] ?? PACKAGE_FINDER_DEFAULTS.flightConcurrency),
-    graceCardsAfterTarget: Number(flags['grace-cards'] ?? PACKAGE_FINDER_DEFAULTS.graceCardsAfterTarget),
+    graceCardsAfterTarget: Number(flags['grace-cards'] ?? CRUISE_FINDER_DEFAULTS.graceCardsAfterTarget),
     preCruiseBufferDays: Number(flags['pre-cruise-buffer'] ?? ANCHORED_FLIGHT_DEFAULTS.preCruiseBufferDays),
     requiredPorts: flags['ports'] ? flags['ports'].split(',').map((p) => p.trim()).filter(Boolean) : undefined,
     startDate,

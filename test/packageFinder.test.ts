@@ -26,7 +26,7 @@ function fakeCruiseClient(cards: CruiseCard[]): CruiseClient {
       return false;
     },
     async goToNextPage() {},
-    async bestDateFor(cardIndex) {
+    async datesFor(cardIndex) {
       const target = cards[cardIndex]!;
       // Distinct per card so tests can tell candidates apart by date, not just price.
       const dates = [
@@ -36,7 +36,7 @@ function fakeCruiseClient(cards: CruiseCard[]): CruiseClient {
         { departDate: '2027-02-14', returnDate: '2027-02-21' },
         { departDate: '2027-02-21', returnDate: '2027-02-28' }
       ];
-      return { ...dates[cardIndex % dates.length]!, price: target.fromPrice, isBestPrice: true };
+      return [{ ...dates[cardIndex % dates.length]!, price: target.fromPrice, isBestPrice: true }];
     }
   };
 }
@@ -278,7 +278,7 @@ test('findCheapestPackage reports inTargetCruises, cheapestOverallCruise, and ch
   assert.equal(result.match!.cruise.fromPrice, 2700);
 });
 
-test('findCheapestPackage sets cheapestOverallCruise even when the cheapest sailing is priced above target', async () => {
+test('findCheapestPackage reports no cheapestOverallCruise when nothing is ever within target', async () => {
   const client = fakeCruiseClient([
     card({ fromPrice: 2000, embarkPort: 'Bari, Itália', disembarkPort: 'Bari, Itália' }) // the only candidate, over target
   ]);
@@ -292,8 +292,11 @@ test('findCheapestPackage sets cheapestOverallCruise even when the cheapest sail
   assert.equal(result.match, null);
   assert.equal(result.reason, 'no-cruise-candidates');
   assert.equal(result.inTargetCruises.length, 0);
-  assert.ok(result.cheapestOverallCruise);
-  assert.equal(result.cheapestOverallCruise!.fromPrice, 2000);
+  // cruiseFinder never opens an over-target card's date panel (that's the whole point of
+  // the grace margin - it's the expensive step), so when literally nothing clears the
+  // cruise target, there's no confirmed date to report here either - a deliberate trade-off
+  // of this edge case's reporting detail for not paying to open every over-target card.
+  assert.equal(result.cheapestOverallCruise, null);
   assert.equal(result.cheapestFlightFound, null); // never checked - no in-target cruise to check a flight for
 });
 
@@ -357,46 +360,82 @@ test('findCheapestPackage survives one flight lookup throwing, reporting it as a
   assert.ok(result.match); // the two cruises that didn't blow up still produce a winner
 });
 
-test('findCheapestPackage catches a cheap card reappearing within the grace window after the sort crosses target', async () => {
+// The grace-margin mechanics themselves (consecutive over-target cards, glitch recovery)
+// are cruiseFinder.ts's responsibility and tested there; this just confirms packageFinder
+// forwards graceCardsAfterTarget through to it (nested under `cruise`) and the effect is
+// visible end to end.
+test('findCheapestPackage forwards graceCardsAfterTarget through to the cruise scan', async () => {
   const cards = [
     card({ fromPrice: 2000 }),
-    card({ fromPrice: 2100 }),
-    ...Array.from({ length: 5 }, () => card({ fromPrice: 5000 })), // over target, within grace
-    card({ fromPrice: 2200 }), // sort "glitched" and a cheap one reappears mid-scan
-    ...Array.from({ length: 5 }, () => card({ fromPrice: 5100 }))
+    ...Array.from({ length: 5 }, () => card({ fromPrice: 5000 })), // over target, within a grace of 20 but not of 2
+    card({ fromPrice: 2100 }) // sort "glitched" and a cheap one reappears mid-scan
   ];
   const client = fakeCruiseClient(cards);
   const lookupFlight: FlightLookup = async (_airport, dates) => ({ price: 1000, currency: 'BRL', isCheapest: false, ...dates });
 
-  const result = await findCheapestPackage(client, lookupFlight, {
-    cruise: { ...baseCruiseConfig, target: 3000 },
-    flightTarget: 4500,
-    graceCardsAfterTarget: 20
+  const wideGrace = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3000, graceCardsAfterTarget: 20 },
+    flightTarget: 4500
   });
+  assert.deepEqual(wideGrace.inTargetCruises.map((c) => c.fromPrice), [2000, 2100]);
 
-  assert.deepEqual(
-    result.inTargetCruises.map((c) => c.fromPrice),
-    [2000, 2100, 2200]
-  );
+  const narrowGrace = await findCheapestPackage(client, lookupFlight, {
+    cruise: { ...baseCruiseConfig, target: 3000, graceCardsAfterTarget: 2 },
+    flightTarget: 4500
+  });
+  assert.deepEqual(narrowGrace.inTargetCruises.map((c) => c.fromPrice), [2000]);
 });
 
-test('findCheapestPackage stops surveying once the grace window past target is exhausted, missing anything further down', async () => {
-  const graceCardsAfterTarget = 5;
-  const cards = [
-    card({ fromPrice: 2000 }),
-    ...Array.from({ length: graceCardsAfterTarget }, () => card({ fromPrice: 5000 })), // exactly fills the grace window
-    card({ fromPrice: 2100 }) // beyond the window - never reached, even though it's cheap
-  ];
-  const client = fakeCruiseClient(cards);
-  const lookupFlight: FlightLookup = async (_airport, dates) => ({ price: 1000, currency: 'BRL', isCheapest: false, ...dates });
+test('findCheapestPackage checks every qualifying date on the same card, not just its cheapest', async () => {
+  // One itinerary (one card), three sailing dates: two within the cruise target, one in
+  // high season well above it - mirrors a real MSC card with several departures.
+  const client: CruiseClient = {
+    async openSearch() {},
+    async sortByPriceAscending() {},
+    async readCurrentPageCards() {
+      return [card({ fromPrice: 2000 })];
+    },
+    async hasNextPage() {
+      return false;
+    },
+    async goToNextPage() {},
+    async datesFor() {
+      return [
+        { departDate: '2027-01-10', returnDate: '2027-01-17', price: 2000, isBestPrice: true },
+        { departDate: '2027-06-10', returnDate: '2027-06-17', price: 2800, isBestPrice: false },
+        { departDate: '2027-08-10', returnDate: '2027-08-17', price: 5000, isBestPrice: false } // over target
+      ];
+    }
+  };
+
+  const flightByDate: Record<string, number> = { '2027-01-10': 2600, '2027-06-10': 1200 };
+  const lookupFlight: FlightLookup = async (_airport, dates) => ({
+    price: flightByDate[dates.departDate] ?? 9999,
+    currency: 'BRL',
+    isCheapest: false,
+    departDate: dates.departDate,
+    returnDate: dates.returnDate
+  });
 
   const result = await findCheapestPackage(client, lookupFlight, {
     cruise: { ...baseCruiseConfig, target: 3000 },
     flightTarget: 4500,
-    graceCardsAfterTarget
+    airportRadiusKm: 30,
+    maxAirportTier: 3
   });
 
-  assert.deepEqual(result.inTargetCruises.map((c) => c.fromPrice), [2000]);
+  // Both in-target dates got their own flight lookup; the over-target (high season) one on
+  // the very same card never did.
+  assert.equal(result.inTargetCruises.length, 2);
+  assert.equal(result.attempts.length, 2);
+  assert.deepEqual(result.attempts.map((a) => a.cruise.departDate).sort(), ['2027-01-10', '2027-06-10']);
+
+  // The cheaper TOTAL wins even though its cruise leg (R$2800) is pricier than the other
+  // date's (R$2000) - the June sailing's much cheaper flight makes it the better overall deal.
+  assert.ok(result.match);
+  assert.equal(result.match!.cruise.departDate, '2027-06-10');
+  assert.equal(result.match!.cruise.fromPrice, 2800);
+  assert.equal(result.match!.flight.price, 1200);
 });
 
 test('findCheapestPackage keeps the cheapest airport tried even when none reach budget', async () => {

@@ -406,7 +406,7 @@ function formatInTargetCruisesLines(cruises: readonly CruiseCandidate[], currenc
   return lines;
 }
 
-/** The single cheapest cruise sailing seen this run, even if it's priced above target. */
+/** The single cheapest in-target cruise sailing seen this run - see packageFinder.ts. */
 function formatCheapestOverallCruiseLine(cruise: CruiseCandidate | null | undefined, currency = 'BRL'): string[] {
   if (!cruise) return [];
   return [
