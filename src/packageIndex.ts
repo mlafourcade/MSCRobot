@@ -160,6 +160,16 @@ export async function run(config: PackageRunConfig): Promise<number> {
       }
     );
 
+    const attemptSummaries: notifier.CruiseAttemptSummary[] = result.attempts.map((a) => ({
+      cruisePrice: a.cruise.fromPrice,
+      cruiseDepartDate: a.cruise.departDate,
+      cruiseReturnDate: a.cruise.returnDate,
+      embarkPort: a.cruise.embarkPort,
+      flightPrice: a.flight?.price ?? null,
+      flightCurrency: a.flight?.currency ?? null,
+      airport: a.airport
+    }));
+
     log(`  cruzeiros dentro do alvo encontrados: ${result.inTargetCruises.length}`);
     if (result.cheapestOverallCruise) {
       const c = result.cheapestOverallCruise;
@@ -274,7 +284,8 @@ export async function run(config: PackageRunConfig): Promise<number> {
             match: result.match,
             flightLink,
             cruiseLink,
-            inTargetCruises: result.inTargetCruises,
+            inTargetCount: result.inTargetCruises.length,
+            attempts: attemptSummaries,
             cheapestOverallCruise: result.cheapestOverallCruise,
             cheapestFlightFound: result.cheapestFlightFound,
             thisRun: thisRunSummary,
@@ -301,7 +312,8 @@ export async function run(config: PackageRunConfig): Promise<number> {
             cruiseTarget: config.cruiseTarget,
             flightTarget: config.flightTarget,
             minNights: config.minNights,
-            inTargetCruises: result.inTargetCruises,
+            inTargetCount: result.inTargetCruises.length,
+            attempts: attemptSummaries,
             cheapestOverallCruise: result.cheapestOverallCruise,
             cheapestFlightFound: result.cheapestFlightFound,
             thisRun: thisRunSummary,

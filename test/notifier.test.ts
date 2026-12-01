@@ -146,10 +146,36 @@ test('formatPackageAlert includes the flight dates, both purchase links, this ru
   assert.match(message, /Visto pela primeira vez em 2026-11-20/);
 });
 
-const sampleInTargetCruises: CruiseCandidate[] = [
-  { ...sampleCruise, fromPrice: 3100, departDate: '2027-02-23', returnDate: '2027-03-02' },
-  { ...sampleCruise, fromPrice: 3346, departDate: '2027-03-09', returnDate: '2027-03-16' },
-  { ...sampleCruise, fromPrice: 3400, departDate: '2027-03-23', returnDate: '2027-03-30' }
+const sampleAttempts: notifier.CruiseAttemptSummary[] = [
+  {
+    cruisePrice: 3100,
+    cruiseDepartDate: '2027-02-23',
+    cruiseReturnDate: '2027-03-02',
+    embarkPort: 'Gênova (Portofino), Itália',
+    flightPrice: 5200,
+    flightCurrency: 'BRL',
+    airport: 'FCO'
+  },
+  {
+    cruisePrice: 3346,
+    cruiseDepartDate: '2027-03-09',
+    cruiseReturnDate: '2027-03-16',
+    embarkPort: 'Gênova (Portofino), Itália',
+    // No flight price at all - requested so this still shows up explicitly, not silently
+    // dropped, when a cruise search comes back with nothing confirmed.
+    flightPrice: null,
+    flightCurrency: null,
+    airport: null
+  },
+  {
+    cruisePrice: 3400,
+    cruiseDepartDate: '2027-03-23',
+    cruiseReturnDate: '2027-03-30',
+    embarkPort: 'Gênova (Portofino), Itália',
+    flightPrice: 4800,
+    flightCurrency: 'BRL',
+    airport: 'FCO'
+  }
 ];
 
 const sampleCheapestOverallCruise: CruiseCandidate = {
@@ -168,7 +194,7 @@ const sampleCheapestFlightFound: notifier.FlightFoundSummary = {
   airport: 'FCO'
 };
 
-test('formatPackageAlert lists every in-target cruise, the cheapest overall cruise, and the cheapest flight found', () => {
+test('formatPackageAlert lists every in-target cruise with its own flight result, the cheapest overall cruise, and the cheapest flight found', () => {
   const message = notifier.formatPackageAlert({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
@@ -178,21 +204,31 @@ test('formatPackageAlert lists every in-target cruise, the cheapest overall crui
     match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
     flightLink: 'https://example.test/voo',
     cruiseLink: 'https://example.test/cruzeiro',
-    inTargetCruises: sampleInTargetCruises,
+    inTargetCount: sampleAttempts.length,
+    attempts: sampleAttempts,
     cheapestOverallCruise: sampleCheapestOverallCruise,
     cheapestFlightFound: sampleCheapestFlightFound
   });
 
   assert.match(message, /Cruzeiros dentro do alvo encontrados: 3/);
-  assert.match(message, /R\$3\.100 \| 2027-02-23 -> 2027-03-02 \| Gênova \(Portofino\), Itália/);
-  assert.match(message, /R\$3\.346 \| 2027-03-09 -> 2027-03-16/);
-  assert.match(message, /R\$3\.400 \| 2027-03-23 -> 2027-03-30/);
+  assert.match(message, /R\$3\.100 \| 2027-02-23 -> 2027-03-02 \| Gênova \(Portofino\), Itália -> voo: R\$5\.200 via FCO/);
+  // No flight price at all for this one - must say so explicitly, not be silently dropped.
+  assert.match(message, /R\$3\.346 \| 2027-03-09 -> 2027-03-16 \| Gênova \(Portofino\), Itália -> voo: nenhum encontrado/);
+  assert.match(message, /R\$3\.400 \| 2027-03-23 -> 2027-03-30 \| Gênova \(Portofino\), Itália -> voo: R\$4\.800 via FCO/);
   assert.match(message, /Cruzeiro mais barato encontrado \(mesmo fora do alvo\): R\$2\.900 \| 2027-04-06 -> 2027-04-13/);
   assert.match(message, /Menor valor de voo encontrado nesta busca: R\$1\.890 via FCO \(2027-03-06 -> 2027-03-16\)/);
 });
 
 test('formatPackageAlert caps the in-target cruise listing at 5 and notes the rest', () => {
-  const many = Array.from({ length: 8 }, (_, i) => ({ ...sampleCruise, fromPrice: 3000 + i, departDate: `2027-0${(i % 9) + 1}-10` }));
+  const many: notifier.CruiseAttemptSummary[] = Array.from({ length: 8 }, (_, i) => ({
+    cruisePrice: 3000 + i,
+    cruiseDepartDate: `2027-0${(i % 9) + 1}-10`,
+    cruiseReturnDate: `2027-0${(i % 9) + 1}-17`,
+    embarkPort: 'Gênova (Portofino), Itália',
+    flightPrice: null,
+    flightCurrency: null,
+    airport: null
+  }));
   const message = notifier.formatPackageAlert({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
@@ -202,21 +238,23 @@ test('formatPackageAlert caps the in-target cruise listing at 5 and notes the re
     match: { cruise: sampleCruise, flight: sampleFlight, airport: 'FCO' },
     flightLink: 'https://example.test/voo',
     cruiseLink: 'https://example.test/cruzeiro',
-    inTargetCruises: many
+    inTargetCount: many.length,
+    attempts: many
   });
 
   assert.match(message, /Cruzeiros dentro do alvo encontrados: 8/);
   assert.match(message, /\+ 3 outras/);
 });
 
-test('formatPackageNoChange also surfaces the in-target list, cheapest overall cruise, and cheapest flight found', () => {
+test('formatPackageNoChange also surfaces each cruise\'s own flight result, the cheapest overall cruise, and the cheapest flight found', () => {
   const message = notifier.formatPackageNoChange({
     origin: 'POA',
     destinoLabel: 'mediterraneo',
     cruiseTarget: 3500,
     flightTarget: 3500,
     minNights: 7,
-    inTargetCruises: sampleInTargetCruises,
+    inTargetCount: sampleAttempts.length,
+    attempts: sampleAttempts,
     cheapestOverallCruise: sampleCheapestOverallCruise,
     cheapestFlightFound: sampleCheapestFlightFound,
     thisRun: null,
@@ -224,6 +262,7 @@ test('formatPackageNoChange also surfaces the in-target list, cheapest overall c
   });
 
   assert.match(message, /Cruzeiros dentro do alvo encontrados: 3/);
+  assert.match(message, /R\$3\.346 \| 2027-03-09 -> 2027-03-16 \| Gênova \(Portofino\), Itália -> voo: nenhum encontrado/);
   assert.match(message, /Cruzeiro mais barato encontrado \(mesmo fora do alvo\): R\$2\.900/);
   assert.match(message, /Menor valor de voo encontrado nesta busca: R\$1\.890 via FCO/);
 });
