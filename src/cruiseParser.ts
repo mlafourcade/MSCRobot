@@ -13,8 +13,15 @@
 
 import type { CruiseCard, CruiseDateOption, IsoDate } from './types';
 
-const NIGHTS_RE = /^(\d+)\s*Noites?/i;
-const FROM_PRICE_RE = /a partir de R\$\s*([\d.]+)/i;
+// Not anchored to the start of the text: a promo banner ("Black Friday até 30% OFF",
+// "NOVO NAVIO", ...) can be prepended before the "N Noites" duration badge, and a `^`
+// anchor there means the whole card silently fails to parse and gets dropped.
+const NIGHTS_RE = /(\d+)\s*Noites?/i;
+// During a promo the page shows the struck-through original price immediately followed by
+// the real discounted one ("...a partir de R$ 4.261R$ 3.041 Por pessoa...") - the optional
+// group lets the first (original) price be skipped so the one actually captured is always
+// the real, current "Por pessoa" price, never the crossed-out one.
+const FROM_PRICE_RE = /hóspede a partir de(?:\s*R\$\s*[\d.]+)?\s*R\$\s*([\d.]+)\s*Por pessoa/i;
 
 // "IDA E VOLTA DE: Bari, ItáliaVISITANDO: Pireus (Atenas), Grécia • ... MSC Lirica Ver Roteiro"
 const ROUND_TRIP_RE =
