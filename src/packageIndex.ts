@@ -93,12 +93,23 @@ export async function run(config: PackageRunConfig): Promise<number> {
     });
     await flightClient.launch();
     try {
-      const trip = await findAnchoredFlight(flightClient, {
-        anchorDepart: dates.departDate,
-        anchorReturn: dates.returnDate,
-        maxSpanDays: config.flightMaxSpanDays,
-        preCruiseBufferDays: config.preCruiseBufferDays
-      });
+      const trip = await findAnchoredFlight(
+        flightClient,
+        {
+          anchorDepart: dates.departDate,
+          anchorReturn: dates.returnDate,
+          maxSpanDays: config.flightMaxSpanDays,
+          preCruiseBufferDays: config.preCruiseBufferDays
+        },
+        async (event) => {
+          if (event.stage === 'beyond-horizon') {
+            log(
+              `    pulando: ${event.anchorDate} está além do horizonte de precificação do Google Flights ` +
+                `(~${event.maxDaysAhead} dias a partir de hoje)`
+            );
+          }
+        }
+      );
       if (!trip) return null;
       log(`    melhor voo achado: ${trip.departDate} -> ${trip.returnDate} = ${notifier.formatMoney(trip.total, trip.currency)}`);
       return {

@@ -6,7 +6,7 @@
 
   "defaults": {
     "minNights": 7,
-    "cruiseTarget": 4600,
+    "cruiseTarget": 4100,
     "flightTarget": 4600,
     "flightMaxSpanDays": 14,
     "preCruiseBufferDays": 3,

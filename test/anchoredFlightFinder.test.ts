@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import dayjs from 'dayjs';
 import { findAnchoredFlight } from '../src/anchoredFlightFinder';
 import type { CalendarCell, FlightsClient, IsoDate, Money } from '../src/types';
 
@@ -193,6 +194,50 @@ test('findAnchoredFlight respects a custom preCruiseBufferDays', async () => {
 
   assert.ok(result);
   assert.equal(result!.departDate, '2027-01-19'); // 2027-01-24 minus 5 days
+});
+
+test('findAnchoredFlight bails out before touching the client when every candidate date is past the pricing horizon', async () => {
+  const client = fakeClient({ departureCells: [], returnCellsByDate: {}, confirmations: {} });
+  const now = dayjs('2026-12-01');
+  const events: unknown[] = [];
+
+  const result = await findAnchoredFlight(
+    client,
+    {
+      anchorDepart: '2028-01-24', // ~420 days out from `now` - well past the 330-day horizon
+      anchorReturn: '2028-01-31',
+      maxSpanDays: 10,
+      preCruiseBufferDays: 3,
+      now
+    },
+    async (event) => {
+      events.push(event);
+    }
+  );
+
+  assert.equal(result, null);
+  assert.equal(client.calls.searches.length, 0); // never even tried - no browser interaction at all
+  assert.deepEqual(events, [{ stage: 'beyond-horizon', anchorDate: '2028-01-21', maxDaysAhead: 330 }]);
+});
+
+test('findAnchoredFlight still searches when the earliest candidate date is within a custom horizon', async () => {
+  const client = fakeClient({
+    departureCells: [cell('2027-01-24', 5000)],
+    returnCellsByDate: { '2027-01-24': [cell('2027-01-31', 5000)] },
+    confirmations: { '2027-01-24|2027-01-31': { price: 5000, currency: 'BRL', isCheapest: false } }
+  });
+
+  const result = await findAnchoredFlight(client, {
+    anchorDepart: '2027-01-24',
+    anchorReturn: '2027-01-31',
+    maxSpanDays: 7,
+    preCruiseBufferDays: 0,
+    maxDaysAhead: 1000, // generous enough that a far-out date still clears it
+    now: dayjs('2026-12-01')
+  });
+
+  assert.ok(result);
+  assert.equal(client.calls.searches.length, 1);
 });
 
 test('findAnchoredFlight consumes the buffer from the extraDays budget, leaving no shopping room when maxSpanDays is tight', async () => {

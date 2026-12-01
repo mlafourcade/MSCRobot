@@ -126,7 +126,9 @@ export type ProgressEvent =
   | { stage: 'departure-calendar'; anchorDate: IsoDate; count: number; coverage: Coverage; cells: CalendarCell[] }
   | { stage: 'candidates'; candidates: IsoDate[] }
   | { stage: 'return-calendar'; anchorDate: IsoDate; count: number; cells: CalendarCell[] }
-  | { stage: 'confirm'; trip: TripCandidate; actual: Money | null };
+  | { stage: 'confirm'; trip: TripCandidate; actual: Money | null }
+  /** Emitted instead of searching at all when every candidate date is past Google Flights' own pricing horizon. */
+  | { stage: 'beyond-horizon'; anchorDate: IsoDate; maxDaysAhead: number };
 
 export type ProgressHandler = (event: ProgressEvent) => void | Promise<void>;
 

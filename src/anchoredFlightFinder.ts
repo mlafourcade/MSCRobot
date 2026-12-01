@@ -14,15 +14,23 @@
  * Every departure candidate in that slack is checked against the calendar (cheap), and
  * only the single best pair found is confirmed on the results page (accurate but slow) -
  * the same "calendar is a hint, results page is truth" split `tripFinder.ts` uses.
+ *
+ * Google Flights only prices dates roughly `maxDaysAhead` out (see googleFlights.ts's
+ * header for how that number was measured) - beyond it, calendar cells for a specific date
+ * never render, so `selectDeparture` ends up retrying a wait that can only time out. A
+ * cruise far enough in the future pushes every candidate departure date past that horizon,
+ * so this is checked once, up front, before any browser interaction at all.
  */
 
-import dayjs from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import { addDays } from './tripFinder';
 import type { FlightsClient, IsoDate, ProgressHandler, TripCandidate } from './types';
 
 export const DEFAULTS = {
   /** Days the flight must land ahead of the cruise's own embarkation date. */
-  preCruiseBufferDays: 3
+  preCruiseBufferDays: 3,
+  /** Google Flights' own pricing horizon, in days from today - see googleFlights.ts. */
+  maxDaysAhead: 330
 } as const;
 
 export interface AnchoredFlightConfig {
@@ -34,6 +42,10 @@ export interface AnchoredFlightConfig {
   maxSpanDays: number;
   /** Safety margin, in days, the flight must land ahead of the cruise. Default 3. */
   preCruiseBufferDays?: number;
+  /** Google Flights' own pricing horizon, in days from today. Default 330 (see googleFlights.ts). */
+  maxDaysAhead?: number;
+  /** Injectable for tests; defaults to the real current time. */
+  now?: Dayjs;
 }
 
 /**
@@ -56,6 +68,15 @@ export async function findAnchoredFlight(
   const mandatorySpanDays = cruiseNights + preCruiseBufferDays;
   const extraDays = Math.max(0, config.maxSpanDays - mandatorySpanDays);
   const earliestDepart = addDays(latestDepart, -extraDays);
+
+  // If even the earliest candidate in the window is past the horizon, every later one is
+  // too - nothing in this search could ever come back bookable.
+  const maxDaysAhead = config.maxDaysAhead ?? DEFAULTS.maxDaysAhead;
+  const now = config.now ?? dayjs();
+  if (dayjs(earliestDepart).diff(now, 'day') > maxDaysAhead) {
+    await onProgress({ stage: 'beyond-horizon', anchorDate: earliestDepart, maxDaysAhead });
+    return null;
+  }
 
   await client.search({ departDate: latestDepart, returnDate: config.anchorReturn });
   const departureCells = await client.openDepartureCalendar({ untilDate: latestDepart });
